@@ -50,7 +50,8 @@ async function rpc(method: string, params: Record<string, unknown>, paused: bool
   });
   const text = await res.text();
   const json = text.trimStart().startsWith("{") ? text : (text.split("\n").find((line) => line.startsWith("data:")) ?? "").slice(5);
-  return (JSON.parse(json) as { result: Record<string, unknown> }).result;
+  const parsed = JSON.parse(json) as { result?: Record<string, unknown>; error?: Record<string, unknown> };
+  return parsed.result ?? { error: parsed.error };
 }
 
 const initialize = (paused: boolean) =>
@@ -84,6 +85,32 @@ describe("X-Ads-Write-Mode on the real /mcp route", () => {
       expect(posts).toHaveLength(1);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it("never lets a tool reach Graph to remove anything: the delete tools are not there, and a status DELETED is not sent", async () => {
+    graphCalls.length = 0;
+    fakeGraph();
+    try {
+      // Listed here on purpose, not read from the table: each would remove rule 9001 if it reached Graph.
+      const calls: Array<[string, Record<string, unknown>]> = [
+        ["ads_delete_comment", { comment_id: "9001" }],
+        ["whatsapp_delete_flow", { flow_id: "9001" }],
+        ["ads_delete_campaign", { campaign_id: "9001" }],
+        ["ads_delete_ad_rule", { rule_id: "9001" }],
+        ["ads_update_ad_rule", { rule_id: "9001", status: "DISABLED" }],
+        ["ads_update_spend_cap", { account_id: "act_1", spend_cap: "0" }],
+        ["ads_update_campaign", { campaign_id: "9001", status: "DELETED" }],
+        ["ads_activate_entity", { entity_type: "campaign", entity_id: "9001", status: "ARCHIVED" }],
+      ];
+      for (const [name, args] of calls) {
+        const result = await rpc("tools/call", { name, arguments: args }, true);
+        expect(result.error !== undefined || result.isError === true, name).toBe(true);
+      }
+      expect(graphCalls.filter((c) => c.method !== "GET")).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+      graphCalls.length = 0;
     }
   });
 

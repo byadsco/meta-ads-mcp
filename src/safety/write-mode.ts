@@ -4,8 +4,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 /**
  * A connection's write mode, from its `X-Ads-Write-Mode` header. In `paused-only` nothing the server writes starts or
  * adds to delivery: campaigns, ad sets and ads are created PAUSED, copies are made PAUSED, nothing is set ACTIVE or
- * enabled, a campaign, ad set or ad that is not paused is only ever paused, archived or deleted, and only the tools
- * that build exist. Activating is left to a person in Ads Manager.
+ * enabled, a campaign, ad set or ad that is not paused is only ever paused, nothing is deleted, archived or disabled,
+ * and only the tools that build exist. Activating and removing are left to a person in Ads Manager.
  *
  * Two layers, both by construction: the tool registry (restrictToPausedOnly) registers only the write tools this
  * table names, so a new tool is absent until it is classified; and the Graph client (src/meta/client.ts), where every
@@ -20,40 +20,42 @@ export const WRITE_MODE_HEADER = "x-ads-write-mode";
  * What each write tool may do on a paused-only connection:
  * - allow: it runs; the client still refuses any body that would start delivery.
  * - paused-target: it edits campaigns, ad sets or ads (their schedule, budget, creative or anything else), so the object
- *   it writes to must be paused already, or the same write must pause, archive or delete it.
+ *   it writes to must be a campaign, ad set or ad (its configured_status is read) and paused already, or the same write must
+ *   pause it.
  * - excluded: not offered on such a connection. A paused-only connection is for building: what does not create, edit
- *   a paused campaign, ad set or ad, pause, archive or delete, is out, because Meta has many indirect levers on what
- *   already runs (the account's spend cap, rules, audiences in use, budget schedules, posts and creatives shared with
- *   running ads, the generic updater).
+ *   a paused campaign, ad set or ad, or pause one, is out, because Meta has many indirect levers on what already runs
+ *   (the account's spend cap, rules, audiences in use, budget schedules, posts and creatives shared with running ads,
+ *   the generic updater). Deleting is out too: every Graph object shares one id space, so a delete or a status a tool
+ *   sends for its own kind of object reaches a rule or anything else with that id.
  */
 export type PausedOnlyRule = "allow" | "paused-target" | "excluded";
 
 export const PAUSED_ONLY_WRITE_TOOLS: Readonly<Record<string, PausedOnlyRule>> = {
   ads_create_campaign: "allow",
   ads_update_campaign: "paused-target",
-  ads_delete_campaign: "allow",
+  ads_delete_campaign: "excluded",
   ads_clone_ad_set_bundle: "allow",
   ads_create_ad_set: "allow",
   ads_update_ad_set: "paused-target",
-  ads_delete_ad_set: "allow",
+  ads_delete_ad_set: "excluded",
   ads_create_ad: "allow",
   ads_update_ad: "paused-target",
   ads_update_ad_url_tags: "paused-target",
-  ads_delete_ad: "allow",
+  ads_delete_ad: "excluded",
   ads_create_ad_creative: "allow",
   ads_update_ad_creative: "excluded",
   ads_upload_ad_image: "allow",
   ads_upload_ad_video: "allow",
-  ads_delete_ad_creative: "allow",
+  ads_delete_ad_creative: "excluded",
   ads_update_entity: "excluded",
-  ads_activate_entity: "allow",
+  ads_activate_entity: "paused-target",
   ads_create_budget_schedule: "excluded",
   ads_update_budget_schedule: "excluded",
   ads_delete_budget_schedule: "excluded",
   ads_create_lead_form: "allow",
   ads_update_lead_form: "excluded",
   ads_create_test_lead: "allow",
-  ads_delete_test_lead: "allow",
+  ads_delete_test_lead: "excluded",
   ads_create_custom_audience: "allow",
   ads_create_lookalike_audience: "allow",
   ads_share_custom_audience: "excluded",
@@ -64,7 +66,7 @@ export const PAUSED_ONLY_WRITE_TOOLS: Readonly<Record<string, PausedOnlyRule>> =
   ads_create_custom_conversion: "allow",
   ads_hide_comment: "allow",
   ads_reply_comment: "allow",
-  ads_delete_comment: "allow",
+  ads_delete_comment: "excluded",
   ads_create_ad_rule: "excluded",
   ads_update_ad_rule: "excluded",
   ads_delete_ad_rule: "excluded",
@@ -86,15 +88,15 @@ export const PAUSED_ONLY_WRITE_TOOLS: Readonly<Record<string, PausedOnlyRule>> =
   whatsapp_update_business_profile: "allow",
   whatsapp_create_template: "allow",
   whatsapp_update_template: "allow",
-  whatsapp_delete_template: "allow",
+  whatsapp_delete_template: "excluded",
   whatsapp_create_flow: "allow",
   whatsapp_update_flow: "allow",
   whatsapp_publish_flow: "allow",
   whatsapp_deprecate_flow: "allow",
-  whatsapp_delete_flow: "allow",
+  whatsapp_delete_flow: "excluded",
   whatsapp_create_qr_code: "allow",
   whatsapp_update_qr_code: "allow",
-  whatsapp_delete_qr_code: "allow",
+  whatsapp_delete_qr_code: "excluded",
   whatsapp_subscribe_webhook: "allow",
   whatsapp_unsubscribe_webhook: "allow",
   ads_library_register_apify_token: "allow",
@@ -161,10 +163,12 @@ export function restrictToPausedOnly(server: McpServer): void {
 }
 
 /** Added to the server instructions on a paused-only connection. */
-export const PAUSED_ONLY_INSTRUCTIONS = `This connection is paused-only (X-Ads-Write-Mode), for building: campaigns, ad sets, ads and copies are created PAUSED, nothing is set ACTIVE, and a campaign, ad set or ad that is not paused can only be paused, archived or deleted. Tools that act on what already runs (rules, existing audiences, budget schedules, the spend cap, A/B tests, the generic updater) are not offered. A person activates what you build in Ads Manager. Creating paused objects needs no confirmation; deleting still does.`;
+export const PAUSED_ONLY_INSTRUCTIONS = `This connection is paused-only (X-Ads-Write-Mode), for building: campaigns, ad sets, ads and copies are created PAUSED, nothing is set ACTIVE, a campaign, ad set or ad that is not paused can only be paused, and nothing is deleted, archived or disabled. Tools that act on what already runs (rules, existing audiences, budget schedules, the spend cap, A/B tests, the generic updater) and the delete tools are not offered. A person activates or removes what you build in Ads Manager. Creating paused objects needs no confirmation.`;
 
-const SAFE_STATUS = new Set(["PAUSED", "ARCHIVED", "DELETED", "DISABLED"]);
-const PAUSING_STATUS = new Set(["PAUSED", "ARCHIVED", "DELETED"]);
+/** The only status a paused-only write sends: ARCHIVED, DELETED or DISABLED, sent to another kind of object's id, removes a rule. */
+const SAFE_STATUS = new Set(["PAUSED"]);
+/** A configured_status, read from Meta, of an object that does not deliver. */
+const NOT_DELIVERING = new Set(["PAUSED", "ARCHIVED", "DELETED"]);
 const SAFE_RULE_ACTIONS = new Set(["PAUSE", "NOTIFICATION"]);
 const MAX_DEPTH = 8;
 
@@ -216,10 +220,11 @@ function unsafeField(value: unknown, depth = 0): string | null {
   for (const [key, field] of Object.entries(parsed as Record<string, unknown>)) {
     const name = canonical(key);
     if (name === "batch") return "A batch request is not sent: each of its writes would go unchecked.";
+    if (name === "method" && upper(field) !== "POST") return "A request that overrides its method is not sent.";
     if (name === "status" || name === "configuredstatus" || name === "effectivestatus") {
       const status = upper(field);
       if (!status || !SAFE_STATUS.has(status)) {
-        return `Setting ${key} ${typeof field === "string" ? field.trim() : "to that value"} could start delivery: only PAUSED, ARCHIVED, DELETED or DISABLED are sent.`;
+        return `Setting ${key} ${typeof field === "string" ? field.trim() : "to that value"} is not sent: here a status is only ever PAUSED.`;
       }
     }
     if (name === "statusoption" && upper(field) !== "PAUSED") return "A copy must be made with status_option PAUSED.";
@@ -276,24 +281,27 @@ export function pausedOnlyRefusal(path: string, body: unknown): string | null {
 }
 
 /**
- * For a paused-target tool: the campaign, ad set or ad a POST writes to that must be paused for it to be sent, null
- * when none must (the write itself pauses, archives or deletes it, or it clones a creative), and "refuse" for any
- * other path such a tool has no business writing. Null for every other rule.
+ * For a paused-target tool: the campaign, ad set or ad a POST writes to, whose configured_status is read before it is
+ * sent (which also proves it is one), null when it clones a creative, and "refuse" for any other path such a tool has
+ * no business writing. Null for every other rule.
  */
-export function pausedTargetOf(path: string, body: unknown, rule: PausedOnlyToolContext["rule"]): string | "refuse" | null {
+export function pausedTargetOf(path: string, rule: PausedOnlyToolContext["rule"]): string | "refuse" | null {
   if (rule !== "paused-target") return null;
   const where = graphPath(path);
   if (PAUSED_TARGET_EDGES.test(where)) return null;
   const node = NODE_WRITE.exec(where);
   if (!node) return "refuse";
-  const fields = fieldsOf(body);
-  if (fields && PAUSING_STATUS.has(upper(fields.status) ?? "")) return null;
   return node[1]!;
+}
+
+/** Whether a write pauses what it writes to: the one change made to a campaign, ad set or ad that is not paused. */
+export function writePauses(body: unknown): boolean {
+  return upper(fieldsOf(body)?.status) === "PAUSED";
 }
 
 /** Whether a configured_status read from Meta is one that does not deliver. */
 export function isPausedStatus(status: unknown): boolean {
-  return PAUSING_STATUS.has(upper(status) ?? "");
+  return NOT_DELIVERING.has(upper(status) ?? "");
 }
 
 /** Whether a URL carries a method override (`method=post` on a GET makes it a write). */

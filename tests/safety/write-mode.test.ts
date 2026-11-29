@@ -45,8 +45,6 @@ describe("pausedOnlyRefusal", () => {
     ["/act_1/ads", form({ name: "Ad", status: "PAUSED" })],
     ["/123/copies", form({ status_option: "PAUSED" })],
     ["/123", form({ status: "PAUSED" })],
-    ["/123", form({ status: "ARCHIVED" })],
-    ["/123", form({ status: "DELETED" })],
     ["/123", form({ daily_budget: "5000" })],
     ["/act_1/adrules_library", form({ name: "Stop", execution_spec: JSON.stringify({ execution_type: "PAUSE" }) })],
     ["/act_1/adcreatives", JSON.stringify({ name: "Creative", object_story_spec: {} })],
@@ -59,7 +57,7 @@ describe("pausedOnlyRefusal", () => {
     ["/act_1/campaigns", form({ name: "Launch", status: "ACTIVE" }), /ACTIVE/],
     ["/act_1/campaigns", form({ name: "Launch" }), /created PAUSED/],
     ["/act_1/adsets", form({ name: "Set" }), /created PAUSED/],
-    ["act_1/ads", form({ name: "Ad", status: "active" }), /status active could start delivery/],
+    ["act_1/ads", form({ name: "Ad", status: "active" }), /status active is not sent/],
     ["/v26.0/act_1/ads", form({ name: "Ad" }), /created PAUSED/],
     ["/123", form({ status: "ACTIVE" }), /ACTIVE/],
     ["/123", JSON.stringify({ status: "ACTIVE" }), /ACTIVE/],
@@ -78,8 +76,14 @@ describe("pausedOnlyRefusal", () => {
     ["/", form({ batch: "[]" }), /root/],
     // Status under another spelling, nested, or not a word.
     ["/111", form({ Status: "ACTIVE" }), /ACTIVE/],
-    ["/111", JSON.stringify({ status: ["ACTIVE"] }), /could start delivery/],
+    ["/111", JSON.stringify({ status: ["ACTIVE"] }), /only ever PAUSED/],
     ["/111", form({ spec: JSON.stringify({ inner: { configured_status: "ACTIVE" } }) }), /ACTIVE/],
+    // Nothing is deleted, archived or disabled: sent to a rule's id, each of these removes the rule.
+    ["/9001", form({ status: "DELETED" }), /only ever PAUSED/],
+    ["/9001", form({ status: "ARCHIVED" }), /only ever PAUSED/],
+    ["/9001", form({ status: "DISABLED" }), /only ever PAUSED/],
+    // A method carried in the body.
+    ["/9001", form({ method: "DELETE" }), /overrides its method/],
   ])("refuses %s", (path, body, message) => {
     expect(pausedOnlyRefusal(path, body)).toMatch(message);
   });
@@ -114,6 +118,25 @@ describe("the write tools on a paused-only connection", () => {
   it("are all classified, so a new one is absent until someone decides what it may do", async () => {
     const writes = (await toolsOf("normal")).filter((t) => t.annotations?.readOnlyHint !== true).map((t) => t.name).sort();
     expect(writes).toEqual(Object.keys(PAUSED_ONLY_WRITE_TOOLS).sort());
+  });
+
+  // Written here, not read from PAUSED_ONLY_WRITE_TOOLS: a tool moved to "allow" there turns this red.
+  const EXPECTED_EXCLUDED = [
+    "ads_update_ad_creative", "ads_update_entity", "ads_create_budget_schedule", "ads_update_budget_schedule",
+    "ads_delete_budget_schedule", "ads_update_lead_form", "ads_share_custom_audience", "ads_unshare_custom_audience",
+    "ads_delete_custom_audience", "ads_update_custom_audience", "ads_update_custom_audience_users", "ads_create_ad_rule",
+    "ads_update_ad_rule", "ads_delete_ad_rule", "ads_create_ad_study", "ads_experiment_abtest_update_test",
+    "ads_update_spend_cap", "ads_assign_user_to_asset", "ads_remove_user_from_asset", "ads_update_ad_content",
+    "ads_delete_campaign", "ads_delete_ad_set", "ads_delete_ad", "ads_delete_ad_creative", "ads_delete_test_lead",
+    "ads_delete_comment", "whatsapp_delete_template", "whatsapp_delete_flow", "whatsapp_delete_qr_code",
+  ].sort();
+  const EXPECTED_PAUSED_TARGET = ["ads_activate_entity", "ads_update_ad", "ads_update_ad_set", "ads_update_ad_url_tags", "ads_update_campaign"];
+
+  it("leave out exactly the tools named here, and edit delivery objects only through the ones named here", async () => {
+    const offered = new Set((await toolsOf("paused-only")).map((t) => t.name));
+    const writes = (await toolsOf("normal")).filter((t) => t.annotations?.readOnlyHint !== true).map((t) => t.name);
+    expect(writes.filter((name) => !offered.has(name)).sort()).toEqual(EXPECTED_EXCLUDED);
+    expect(Object.entries(PAUSED_ONLY_WRITE_TOOLS).filter(([, rule]) => rule === "paused-target").map(([name]) => name).sort()).toEqual(EXPECTED_PAUSED_TARGET);
   });
 
   it("leave out what changes spend on what already runs, and keep the rest", async () => {
@@ -187,9 +210,24 @@ describe("the Graph client in paused-only mode", () => {
       expect(fetch).toHaveBeenCalledTimes(2);
     });
 
-    it("pauses one that runs without asking first", async () => {
+    it("pauses one that runs, after reading that it is an ad set", async () => {
+      vi.mocked(fetch).mockResolvedValueOnce(status("ACTIVE"));
       await updateAdSet({ status: "PAUSED", end_time: "2027-01-01T00:00:00-05:00" });
-      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("sends nothing to an id that is no campaign, ad set or ad, even a pause: it could be a rule", async () => {
+      // An ad rule has no configured_status: Meta answers the read with an error.
+      vi.mocked(fetch).mockResolvedValueOnce(mockFetchResponse({ error: { message: "nonexisting field (configured_status)", code: 100 } }, { status: 400 }));
+      await expect(
+        pausedOnly(() => runAsTool("ads_update_campaign", "paused-target", () => client.postForm("/9001", { status: "PAUSED" }))),
+      ).rejects.toThrow(/Could not confirm/);
+      // An object that answers the read without one.
+      vi.mocked(fetch).mockResolvedValueOnce(mockFetchResponse({ id: "9001" }));
+      await expect(
+        pausedOnly(() => runAsTool("ads_activate_entity", "paused-target", () => client.postForm("/9001", { status: "PAUSED" }))),
+      ).rejects.toThrow(/not a campaign, ad set or ad/);
+      expect(fetch).toHaveBeenCalledTimes(2);
     });
 
     it("sends nothing when it cannot confirm the object is paused", async () => {
@@ -206,6 +244,11 @@ describe("the Graph client in paused-only mode", () => {
       expect(fetch).not.toHaveBeenCalled();
       await asEditor("/act_1/adcreatives");
       expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("never deletes, whatever the tool and the id", async () => {
+      await expect(pausedOnly(() => runAsTool("ads_create_campaign", "allow", () => client.delete("/9001")))).rejects.toThrow(/Nothing is deleted/);
+      expect(fetch).not.toHaveBeenCalled();
     });
 
     it("never writes to the ad account itself, whatever the tool", async () => {
