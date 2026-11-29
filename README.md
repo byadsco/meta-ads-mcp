@@ -454,14 +454,13 @@ Content-Type: application/json
 
 ### Paused-only connections
 
-A client that sends `X-Ads-Write-Mode: paused-only` on its requests (a static header, with any of the auth modes above) can build campaigns but never start or add to delivery:
+A client that sends `X-Ads-Write-Mode: paused-only` on its requests (a static header, with any of the auth modes above) can build campaigns but never start or add to delivery. Such a connection is for building:
 
 - every campaign, ad set and ad is created `PAUSED`, and a copy is made with `status_option` `PAUSED`;
-- no status is sent but `PAUSED`, `ARCHIVED`, `DELETED` or `DISABLED`, wherever it sits in the request (nested, inside a JSON field, under another spelling), so nothing is set `ACTIVE` and no rule is enabled;
-- an automated rule may only pause or notify;
-- a campaign, ad set or ad that is not paused is only ever paused, archived or deleted: the tools that edit them (`ads_update_campaign`, `ads_update_ad_set`, `ads_update_ad`, `ads_update_entity`, `ads_update_ad_content`, `ads_update_ad_url_tags` and the budget schedules) read its `configured_status` first and send nothing unless it is paused, since a later end date or a larger budget would resume it;
-- batch requests and method overrides are not sent;
-- the tools that change spend on what already runs (`ads_update_spend_cap`, `ads_create_ad_study`, `ads_experiment_abtest_update_test`) are not offered.
+- no status is sent but `PAUSED`, `ARCHIVED`, `DELETED` or `DISABLED`, wherever it sits in the request (nested, inside a JSON field, under another spelling), so nothing is set `ACTIVE`;
+- a campaign, ad set or ad that is not paused is only ever paused, archived or deleted: `ads_update_campaign`, `ads_update_ad_set`, `ads_update_ad` and `ads_update_ad_url_tags` read its `configured_status` first and send nothing unless it is paused, since a later end date or a larger budget would resume it;
+- nothing is written to the ad account itself, batch requests and method overrides are not sent;
+- the tools that act on what already runs are not offered: the spend cap, A/B tests, automated rules, changes to existing audiences, budget schedules, the generic `ads_update_entity`, `ads_update_ad_content` (it edits posts that running ads share), `ads_update_ad_creative`, `ads_update_lead_form` and user access. Meta has many indirect levers on what runs; a building connection does without them.
 
 A request that would break any of that is refused before it reaches Meta, with the reason. Two layers do it, both by construction: the tool registry offers only the write tools classified in [src/safety/write-mode.ts](src/safety/write-mode.ts) (a new tool is absent until classified, and a test fails until it is), and the Graph client, where every write passes, checks each one. Any value of the header counts: a misspelt one still keeps things paused. A person activates what was created, in Ads Manager. The server instructions of such a connection say so, and that creating paused objects needs no confirmation.
 

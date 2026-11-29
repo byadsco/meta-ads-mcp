@@ -4,9 +4,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 /**
  * A connection's write mode, from its `X-Ads-Write-Mode` header. In `paused-only` nothing the server writes starts or
  * adds to delivery: campaigns, ad sets and ads are created PAUSED, copies are made PAUSED, nothing is set ACTIVE or
- * enabled, a rule may only pause or notify, an object that is not paused is only ever paused, archived or deleted,
- * and the tools that change spend on what already runs (the account's spend cap, A/B tests) do not exist. Activating
- * is left to a person in Ads Manager.
+ * enabled, a campaign, ad set or ad that is not paused is only ever paused, archived or deleted, and only the tools
+ * that build exist. Activating is left to a person in Ads Manager.
  *
  * Two layers, both by construction: the tool registry (restrictToPausedOnly) registers only the write tools this
  * table names, so a new tool is absent until it is classified; and the Graph client (src/meta/client.ts), where every
@@ -22,7 +21,10 @@ export const WRITE_MODE_HEADER = "x-ads-write-mode";
  * - allow: it runs; the client still refuses any body that would start delivery.
  * - paused-target: it edits campaigns, ad sets or ads (their schedule, budget, creative or anything else), so the object
  *   it writes to must be paused already, or the same write must pause, archive or delete it.
- * - excluded: it changes spend on what already runs; on such a connection it is not registered at all.
+ * - excluded: not offered on such a connection. A paused-only connection is for building: what does not create, edit
+ *   a paused campaign, ad set or ad, pause, archive or delete, is out, because Meta has many indirect levers on what
+ *   already runs (the account's spend cap, rules, audiences in use, budget schedules, posts and creatives shared with
+ *   running ads, the generic updater).
  */
 export type PausedOnlyRule = "allow" | "paused-target" | "excluded";
 
@@ -39,42 +41,42 @@ export const PAUSED_ONLY_WRITE_TOOLS: Readonly<Record<string, PausedOnlyRule>> =
   ads_update_ad_url_tags: "paused-target",
   ads_delete_ad: "allow",
   ads_create_ad_creative: "allow",
-  ads_update_ad_creative: "allow",
+  ads_update_ad_creative: "excluded",
   ads_upload_ad_image: "allow",
   ads_upload_ad_video: "allow",
   ads_delete_ad_creative: "allow",
-  ads_update_entity: "paused-target",
+  ads_update_entity: "excluded",
   ads_activate_entity: "allow",
-  ads_create_budget_schedule: "paused-target",
-  ads_update_budget_schedule: "paused-target",
-  ads_delete_budget_schedule: "allow",
+  ads_create_budget_schedule: "excluded",
+  ads_update_budget_schedule: "excluded",
+  ads_delete_budget_schedule: "excluded",
   ads_create_lead_form: "allow",
-  ads_update_lead_form: "allow",
+  ads_update_lead_form: "excluded",
   ads_create_test_lead: "allow",
   ads_delete_test_lead: "allow",
   ads_create_custom_audience: "allow",
   ads_create_lookalike_audience: "allow",
-  ads_share_custom_audience: "allow",
-  ads_unshare_custom_audience: "allow",
-  ads_delete_custom_audience: "allow",
-  ads_update_custom_audience: "allow",
-  ads_update_custom_audience_users: "allow",
+  ads_share_custom_audience: "excluded",
+  ads_unshare_custom_audience: "excluded",
+  ads_delete_custom_audience: "excluded",
+  ads_update_custom_audience: "excluded",
+  ads_update_custom_audience_users: "excluded",
   ads_create_custom_conversion: "allow",
   ads_hide_comment: "allow",
   ads_reply_comment: "allow",
   ads_delete_comment: "allow",
-  ads_create_ad_rule: "allow",
-  ads_update_ad_rule: "allow",
-  ads_delete_ad_rule: "allow",
+  ads_create_ad_rule: "excluded",
+  ads_update_ad_rule: "excluded",
+  ads_delete_ad_rule: "excluded",
   ads_create_ad_study: "excluded",
   ads_experiment_abtest_update_test: "excluded",
   ads_create_async_report: "allow",
   ads_run_report_and_wait: "allow",
   ads_update_spend_cap: "excluded",
-  ads_assign_user_to_asset: "allow",
-  ads_remove_user_from_asset: "allow",
+  ads_assign_user_to_asset: "excluded",
+  ads_remove_user_from_asset: "excluded",
   ads_bulk_create_video_ads: "allow",
-  ads_update_ad_content: "paused-target",
+  ads_update_ad_content: "excluded",
   ads_duplicate_ad: "allow",
   ads_boost_ig_post: "allow",
   whatsapp_register_phone: "allow",
@@ -159,7 +161,7 @@ export function restrictToPausedOnly(server: McpServer): void {
 }
 
 /** Added to the server instructions on a paused-only connection. */
-export const PAUSED_ONLY_INSTRUCTIONS = `This connection is paused-only (X-Ads-Write-Mode): campaigns, ad sets, ads and copies are created PAUSED; nothing is set ACTIVE or enabled; a rule may only pause or notify; and a campaign, ad set or ad that is not paused can only be paused, archived or deleted. Requests that would do otherwise are refused, and the spend cap and A/B test tools are not offered. A person activates what you build in Ads Manager. Creating paused objects needs no confirmation; deleting still does.`;
+export const PAUSED_ONLY_INSTRUCTIONS = `This connection is paused-only (X-Ads-Write-Mode), for building: campaigns, ad sets, ads and copies are created PAUSED, nothing is set ACTIVE, and a campaign, ad set or ad that is not paused can only be paused, archived or deleted. Tools that act on what already runs (rules, existing audiences, budget schedules, the spend cap, A/B tests, the generic updater) are not offered. A person activates what you build in Ads Manager. Creating paused objects needs no confirmation; deleting still does.`;
 
 const SAFE_STATUS = new Set(["PAUSED", "ARCHIVED", "DELETED", "DISABLED"]);
 const PAUSING_STATUS = new Set(["PAUSED", "ARCHIVED", "DELETED"]);
@@ -233,8 +235,12 @@ function unsafeField(value: unknown, depth = 0): string | null {
 const CREATES = /^(?:act_)?\d+\/(campaigns|adsets|ads)$/;
 const COPIES = /^\d+\/copies$/;
 const RULES = /^(?:act_)?\d+\/adrules_library$/;
-/** A write to a node itself (an update), or to its budget schedules: the node is a campaign, ad set or ad for the paused-target tools. */
-const NODE_WRITE = /^(\d+)(?:\/budget_schedules)?$/;
+/** A write to a node itself: for the paused-target tools, a campaign, ad set or ad. */
+const NODE_WRITE = /^(\d+)$/;
+/** What else a paused-target tool writes: the creative it clones before pointing a paused ad at it. */
+const PAUSED_TARGET_EDGES = /^act_\d+\/adcreatives$/;
+/** The ad account node itself (its spend cap, among others). */
+const ACCOUNT_NODE = /^act_\d+$/;
 const NOUN: Record<string, string> = { campaigns: "campaign", adsets: "ad set", ads: "ad" };
 
 /** A Graph path as Meta reads it: no leading slash, API version or query, lower case. */
@@ -255,6 +261,7 @@ export function pausedOnlyRefusal(path: string, body: unknown): string | null {
   if (!fields) return pausedOnlyMessage("The request could not be read to check it.");
   const where = graphPath(path);
   if (!where) return pausedOnlyMessage("A request to the Graph root (a batch) is not sent.");
+  if (ACCOUNT_NODE.test(where)) return pausedOnlyMessage("A write to the ad account itself (its spend cap and settings) is not sent.");
   const unsafe = unsafeField(fields);
   if (unsafe) return pausedOnlyMessage(unsafe);
   const created = CREATES.exec(where);
@@ -269,15 +276,18 @@ export function pausedOnlyRefusal(path: string, body: unknown): string | null {
 }
 
 /**
- * The campaign, ad set or ad a POST writes to that must be paused for it to be sent, or null when none must: only
- * for a paused-target tool, and not when the write itself pauses, archives or deletes it.
+ * For a paused-target tool: the campaign, ad set or ad a POST writes to that must be paused for it to be sent, null
+ * when none must (the write itself pauses, archives or deletes it, or it clones a creative), and "refuse" for any
+ * other path such a tool has no business writing. Null for every other rule.
  */
-export function pausedTargetOf(path: string, body: unknown, rule: PausedOnlyToolContext["rule"]): string | null {
+export function pausedTargetOf(path: string, body: unknown, rule: PausedOnlyToolContext["rule"]): string | "refuse" | null {
   if (rule !== "paused-target") return null;
-  const node = NODE_WRITE.exec(graphPath(path));
-  if (!node) return null;
+  const where = graphPath(path);
+  if (PAUSED_TARGET_EDGES.test(where)) return null;
+  const node = NODE_WRITE.exec(where);
+  if (!node) return "refuse";
   const fields = fieldsOf(body);
-  if (fields && !graphPath(path).endsWith("budget_schedules") && PAUSING_STATUS.has(upper(fields.status) ?? "")) return null;
+  if (fields && PAUSING_STATUS.has(upper(fields.status) ?? "")) return null;
   return node[1]!;
 }
 

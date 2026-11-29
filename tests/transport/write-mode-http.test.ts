@@ -56,7 +56,37 @@ async function rpc(method: string, params: Record<string, unknown>, paused: bool
 const initialize = (paused: boolean) =>
   rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } }, paused);
 
+/** Meta, faked: an ad set that is ACTIVE. Every call to Graph is recorded; any other request goes out as usual. */
+const graphCalls: Array<{ method: string; path: string }> = [];
+const realFetch = globalThis.fetch;
+function fakeGraph(): void {
+  vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    if (url.hostname !== "graph.facebook.com") return realFetch(input, init);
+    const method = init?.method ?? "GET";
+    const path = url.pathname.replace(/^\/v\d+\.\d+/, "");
+    graphCalls.push({ method, path });
+    const body = method === "GET" ? { id: "444", configured_status: "ACTIVE", status: "ACTIVE" } : { success: true };
+    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  });
+}
+
 describe("X-Ads-Write-Mode on the real /mcp route", () => {
+  it("lets a normal connection extend an active ad set, and a paused-only one not, at the same time", async () => {
+    fakeGraph();
+    try {
+      const call = (paused: boolean) =>
+        rpc("tools/call", { name: "ads_update_ad_set", arguments: { ad_set_id: "444", end_time: "2027-01-01T00:00:00-05:00" } }, paused);
+      const [paused, normal] = await Promise.all([call(true), call(false)]);
+      expect(JSON.stringify(paused)).toMatch(/444 is ACTIVE/);
+      expect(normal.isError ?? false).toBe(false);
+      const posts = graphCalls.filter((c) => c.method === "POST" && c.path === "/444");
+      expect(posts).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("makes the connection paused-only, and only that one, even at the same time", async () => {
     const [paused, normal] = await Promise.all([initialize(true), initialize(false)]);
     expect(String(paused.instructions)).toContain(PAUSED_ONLY_INSTRUCTIONS);

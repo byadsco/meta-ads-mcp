@@ -276,6 +276,7 @@ export class MetaApiClient {
     const tool = currentPausedOnlyTool();
     if (!tool) throw refuse("A write that no tool of this connection makes is not sent.");
     const target = pausedTargetOf(path, body, tool.rule);
+    if (target === "refuse") throw refuse("This tool edits a campaign, ad set or ad by its numeric id; that path is not one.");
     if (!target || tool.paused.has(target)) return;
     let status: unknown;
     try {

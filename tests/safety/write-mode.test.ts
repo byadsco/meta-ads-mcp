@@ -198,11 +198,21 @@ describe("the Graph client in paused-only mode", () => {
       expect(fetch).toHaveBeenCalledTimes(1);
     });
 
-    it("checks a budget schedule's campaign or ad set too", async () => {
-      vi.mocked(fetch).mockResolvedValueOnce(status("ACTIVE"));
+    it("writes nowhere but a campaign, ad set or ad by its numeric id, or the creative it clones", async () => {
+      const asEditor = (path: string) => pausedOnly(() => runAsTool("ads_update_ad_set", "paused-target", () => client.postForm(path, { name: "x" })));
+      await expect(asEditor("/444/budget_schedules")).rejects.toThrow(/numeric id/);
+      await expect(asEditor("/123_456")).rejects.toThrow(/numeric id/);
+      await expect(asEditor("/act_1")).rejects.toThrow(/ad account itself/);
+      expect(fetch).not.toHaveBeenCalled();
+      await asEditor("/act_1/adcreatives");
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("never writes to the ad account itself, whatever the tool", async () => {
       await expect(
-        pausedOnly(() => runAsTool("ads_create_budget_schedule", "paused-target", () => client.postForm("/444/budget_schedules", { budget_value: "100" }))),
-      ).rejects.toThrow(/444 is ACTIVE/);
+        pausedOnly(() => runAsTool("ads_create_campaign", "allow", () => client.postForm("/act_123", { spend_cap_action: "delete" }))),
+      ).rejects.toThrow(/ad account itself/);
+      expect(fetch).not.toHaveBeenCalled();
     });
 
     it("is the only kind that asks: other tools write to their own objects", async () => {
