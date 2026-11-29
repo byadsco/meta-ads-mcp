@@ -88,6 +88,34 @@ describe("X-Ads-Write-Mode on the real /mcp route", () => {
     }
   });
 
+  it("pauses an ad set again in the very write that changes it, so an activation between the read and the write does not keep it running", async () => {
+    graphCalls.length = 0;
+    const bodies: string[] = [];
+    let configured = "PAUSED";
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (url.hostname !== "graph.facebook.com") return realFetch(input, init);
+      const method = init?.method ?? "GET";
+      if (method === "GET") {
+        const answer = { id: "444", configured_status: configured };
+        // Another connection activates it right after this read.
+        configured = "ACTIVE";
+        return Response.json(answer);
+      }
+      bodies.push(String(init?.body));
+      return Response.json({ success: true });
+    });
+    try {
+      const result = await rpc("tools/call", { name: "ads_update_ad_set", arguments: { ad_set_id: "444", daily_budget: 1000000 } }, true);
+      expect(result.isError ?? false).toBe(false);
+      expect(bodies).toHaveLength(1);
+      const sent = bodies[0]!.trim().startsWith("{") ? (JSON.parse(bodies[0]!) as Record<string, unknown>) : Object.fromEntries(new URLSearchParams(bodies[0]!));
+      expect(sent.status).toBe("PAUSED");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("never lets a tool reach Graph to remove anything: the delete tools are not there, and a status DELETED is not sent", async () => {
     graphCalls.length = 0;
     fakeGraph();

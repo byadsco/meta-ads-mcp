@@ -8,6 +8,7 @@ import {
   runAsTool,
   runWithWriteMode,
   writeModeFromHeader,
+  withStatusPaused,
   writeModeMiddleware,
 } from "../../src/safety/write-mode.js";
 import { MetaApiClient } from "../../src/meta/client.js";
@@ -95,6 +96,26 @@ describe("pausedOnlyRefusal", () => {
     const upload = new FormData();
     upload.set("source", new Blob([new Uint8Array([1, 2, 3])]), "clip.mp4");
     expect(pausedOnlyRefusal("/act_1/advideos", upload)).toBeNull();
+  });
+});
+
+describe("withStatusPaused", () => {
+  it("sets status PAUSED in a form, a JSON body or a multipart form, and drops any other spelling of status", () => {
+    expect(new URLSearchParams(withStatusPaused(form({ name: "x", Status: "PAUSED" })) as string).toString()).toBe("name=x&status=PAUSED");
+    expect(JSON.parse(withStatusPaused(JSON.stringify({ daily_budget: 5, status_: "PAUSED" })) as string)).toEqual({ daily_budget: 5, status: "PAUSED" });
+    const data = new FormData();
+    data.set("name", "x");
+    data.set("source", new Blob([new Uint8Array([1])]), "a.mp4");
+    const sent = withStatusPaused(data) as FormData;
+    expect(sent.get("status")).toBe("PAUSED");
+    expect(sent.get("name")).toBe("x");
+    expect(sent.get("source")).toBeInstanceOf(Blob);
+  });
+
+  it("is null for a body it cannot read", () => {
+    expect(withStatusPaused(undefined)).toBeNull();
+    expect(withStatusPaused(new Uint8Array([1]))).toBeNull();
+    expect(withStatusPaused("{not json")).toBeNull();
   });
 });
 
@@ -204,10 +225,26 @@ describe("the Graph client in paused-only mode", () => {
       expect(new URL(vi.mocked(fetch).mock.calls[0]![0] as string).searchParams.get("fields")).toBe("configured_status");
     });
 
-    it("changes one that is paused", async () => {
+    it("changes one that is paused, and the same write pauses it: someone may activate it after the read", async () => {
       vi.mocked(fetch).mockResolvedValueOnce(status("PAUSED"));
-      await updateAdSet({ end_time: "2027-01-01T00:00:00-05:00" });
+      await updateAdSet({ daily_budget: "1000000" });
       expect(fetch).toHaveBeenCalledTimes(2);
+      const sent = new URLSearchParams(String(vi.mocked(fetch).mock.calls[1]![1]!.body));
+      expect(sent.get("daily_budget")).toBe("1000000");
+      expect(sent.get("status")).toBe("PAUSED");
+    });
+
+    it("pauses again with every write, even one that does not read again", async () => {
+      vi.mocked(fetch).mockResolvedValueOnce(status("PAUSED"));
+      await pausedOnly(() =>
+        runAsTool("ads_update_ad_set", "paused-target", async () => {
+          await client.postForm("/444", { name: "one" });
+          await client.post("/444", { daily_budget: 5000 });
+        }),
+      );
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(new URLSearchParams(String(vi.mocked(fetch).mock.calls[1]![1]!.body)).get("status")).toBe("PAUSED");
+      expect(JSON.parse(String(vi.mocked(fetch).mock.calls[2]![1]!.body))).toMatchObject({ daily_budget: 5000, status: "PAUSED" });
     });
 
     it("pauses one that runs, after reading that it is an ad set", async () => {

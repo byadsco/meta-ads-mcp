@@ -294,6 +294,33 @@ export function pausedTargetOf(path: string, rule: PausedOnlyToolContext["rule"]
   return node[1]!;
 }
 
+/**
+ * The body with status PAUSED in it, its other status keys dropped: every write a paused-target tool makes to a
+ * campaign, ad set or ad carries it, so one that someone else activates between the read and the write is paused
+ * again by the same request instead of receiving, say, a larger budget while it runs. Null for a body that cannot be
+ * read.
+ */
+export function withStatusPaused(body: unknown): FormData | string | null {
+  if (typeof FormData !== "undefined" && body instanceof FormData) {
+    const copy = new FormData();
+    for (const [key, value] of body.entries()) if (canonical(key) !== "status") copy.append(key, value);
+    copy.set("status", "PAUSED");
+    return copy;
+  }
+  if (typeof body !== "string") return null;
+  const text = body.trim();
+  if (text.startsWith("{")) {
+    const parsed = parsedText(text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const fields = Object.fromEntries(Object.entries(parsed as Record<string, unknown>).filter(([key]) => canonical(key) !== "status"));
+    return JSON.stringify({ ...fields, status: "PAUSED" });
+  }
+  const params = new URLSearchParams(text);
+  for (const key of [...params.keys()]) if (canonical(key) === "status") params.delete(key);
+  params.set("status", "PAUSED");
+  return params.toString();
+}
+
 /** Whether a write pauses what it writes to: the one change made to a campaign, ad set or ad that is not paused. */
 export function writePauses(body: unknown): boolean {
   return upper(fieldsOf(body)?.status) === "PAUSED";

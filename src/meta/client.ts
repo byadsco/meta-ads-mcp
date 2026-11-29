@@ -1,5 +1,5 @@
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
-import { currentPausedOnlyTool, currentWriteMode, hasMethodOverride, isPausedStatus, writePauses, pausedOnlyMessage, pausedOnlyRefusal, pausedTargetOf } from "../safety/write-mode.js";
+import { currentPausedOnlyTool, currentWriteMode, hasMethodOverride, isPausedStatus, withStatusPaused, writePauses, pausedOnlyMessage, pausedOnlyRefusal, pausedTargetOf } from "../safety/write-mode.js";
 import { getAccessToken, hashToken } from "../auth/token-store.js";
 import { logger } from "../utils/logger.js";
 import { RateLimiter, type RequestContext } from "./rate-limiter.js";
@@ -264,12 +264,15 @@ export class MetaApiClient {
     return url.toString();
   }
 
-  /** On a paused-only connection: refuse what would start delivery, before anything is sent. */
-  private async assertPausedOnly(method: string, url: string, path: string, body: unknown): Promise<void> {
+  /**
+   * On a paused-only connection: refuse what would start delivery, before anything is sent. The body to send: a write
+   * to a campaign, ad set or ad gets status PAUSED in it (withStatusPaused).
+   */
+  private async assertPausedOnly(method: string, url: string, path: string, body: RequestInit["body"]): Promise<RequestInit["body"]> {
     const refuse = (why: string) => new McpError(ErrorCode.InvalidRequest, pausedOnlyMessage(why));
     if (method === "GET") {
       if (hasMethodOverride(url)) throw refuse("A request that overrides its method is not sent.");
-      return;
+      return body;
     }
     if (method !== "POST") throw refuse("Nothing is deleted on this connection: a person deletes in Ads Manager.");
     if (hasMethodOverride(url)) throw refuse("A request that overrides its method is not sent.");
@@ -279,20 +282,26 @@ export class MetaApiClient {
     if (!tool) throw refuse("A write that no tool of this connection makes is not sent.");
     const target = pausedTargetOf(path, tool.rule);
     if (target === "refuse") throw refuse("This tool edits a campaign, ad set or ad by its numeric id; that path is not one.");
-    if (!target || tool.paused.has(target)) return;
-    // Read even when the write pauses: the read is what proves the id is a campaign, ad set or ad and not a rule.
-    let status: unknown;
-    try {
-      status = (await this.get<{ configured_status?: unknown }>(`/${target}`, { fields: "configured_status" })).configured_status;
-    } catch {
-      throw refuse(`Could not confirm that ${target} is paused.`);
+    if (!target) return body;
+    if (!tool.paused.has(target)) {
+      // Read even when the write pauses: the read is what proves the id is a campaign, ad set or ad and not a rule.
+      let status: unknown;
+      try {
+        status = (await this.get<{ configured_status?: unknown }>(`/${target}`, { fields: "configured_status" })).configured_status;
+      } catch {
+        throw refuse(`Could not confirm that ${target} is paused.`);
+      }
+      if (typeof status !== "string") throw refuse(`${target} is not a campaign, ad set or ad.`);
+      if (!isPausedStatus(status)) {
+        if (!writePauses(body)) throw refuse(`${target} is ${status}: here only a paused campaign, ad set or ad is changed; pause it first.`);
+      } else {
+        tool.paused.add(target);
+      }
     }
-    if (typeof status !== "string") throw refuse(`${target} is not a campaign, ad set or ad.`);
-    if (!isPausedStatus(status)) {
-      if (writePauses(body)) return;
-      throw refuse(`${target} is ${status}: here only a paused campaign, ad set or ad is changed; pause it first.`);
-    }
-    tool.paused.add(target);
+    // The read is not enough: someone may activate it before this write lands, so the write itself pauses it.
+    const paused = withStatusPaused(body);
+    if (paused === null) throw refuse("The request could not be read to add status PAUSED to it.");
+    return paused;
   }
 
   private async execute<T>(
@@ -304,7 +313,10 @@ export class MetaApiClient {
     scope?: RequestScope,
   ): Promise<T> {
     // A paused-only connection never sends what would start delivery (src/safety/write-mode.ts).
-    if (currentWriteMode() === "paused-only") await this.assertPausedOnly(method, url, path, options?.body);
+    if (currentWriteMode() === "paused-only") {
+      const body = await this.assertPausedOnly(method, url, path, options?.body);
+      if (options && body !== options.body) options = { ...options, body };
+    }
     const token = getAccessToken();
     const tokenHash = hashToken(token);
     const accountId = scope?.accountId ?? extractAccountId(path);
