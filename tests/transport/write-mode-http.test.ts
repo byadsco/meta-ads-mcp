@@ -93,19 +93,28 @@ describe("X-Ads-Write-Mode on the real /mcp route", () => {
     fakeGraph();
     try {
       // Listed here on purpose, not read from the table: each would remove rule 9001 if it reached Graph.
-      const calls: Array<[string, Record<string, unknown>]> = [
+      // These are not registered on the connection: the answer is that the tool does not exist.
+      const absent: Array<[string, Record<string, unknown>]> = [
         ["ads_delete_comment", { comment_id: "9001" }],
         ["whatsapp_delete_flow", { flow_id: "9001" }],
         ["ads_delete_campaign", { campaign_id: "9001" }],
         ["ads_delete_ad_rule", { rule_id: "9001" }],
         ["ads_update_ad_rule", { rule_id: "9001", status: "DISABLED" }],
-        ["ads_update_spend_cap", { account_id: "act_1", spend_cap: "0" }],
+        ["ads_update_spend_cap", { account_id: "act_1", spend_cap: 0 }],
+      ];
+      for (const [name, args] of absent) {
+        const result = await rpc("tools/call", { name, arguments: args }, true);
+        expect(JSON.stringify(result), name).toMatch(new RegExp(`Tool ${name} not found`));
+      }
+      // These are registered, with valid arguments: the Graph client refuses the write itself.
+      const refused: Array<[string, Record<string, unknown>]> = [
         ["ads_update_campaign", { campaign_id: "9001", status: "DELETED" }],
         ["ads_activate_entity", { entity_type: "campaign", entity_id: "9001", status: "ARCHIVED" }],
       ];
-      for (const [name, args] of calls) {
+      for (const [name, args] of refused) {
         const result = await rpc("tools/call", { name, arguments: args }, true);
-        expect(result.error !== undefined || result.isError === true, name).toBe(true);
+        expect(result.isError, name).toBe(true);
+        expect(JSON.stringify(result), name).toMatch(/paused-only[^"]*only ever PAUSED/);
       }
       expect(graphCalls.filter((c) => c.method !== "GET")).toEqual([]);
     } finally {
