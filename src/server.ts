@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerAllTools } from "./tools/index.js";
 import { SERVER_INSTRUCTIONS } from "./skills/instructions.js";
-import { currentWriteMode, PAUSED_ONLY_INSTRUCTIONS } from "./safety/write-mode.js";
+import { currentWriteMode, PAUSED_ONLY_INSTRUCTIONS, restrictToPausedOnly } from "./safety/write-mode.js";
 import { registerSkillPrompts } from "./skills/prompts.js";
 import { registerSkillResources } from "./skills/resources.js";
 import { logger } from "./utils/logger.js";
@@ -46,6 +46,7 @@ export function createServer(): McpServer {
     { instructions: currentWriteMode() === "paused-only" ? `${SERVER_INSTRUCTIONS}\n\n${PAUSED_ONLY_INSTRUCTIONS}` : SERVER_INSTRUCTIONS },
   );
 
+  if (currentWriteMode() === "paused-only") restrictToPausedOnly(server);
   registerAllTools(server);
   registerSkillPrompts(server);
   registerSkillResources(server);

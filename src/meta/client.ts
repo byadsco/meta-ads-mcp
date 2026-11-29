@@ -1,5 +1,5 @@
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
-import { currentWriteMode, pausedOnlyRefusal } from "../safety/write-mode.js";
+import { currentPausedOnlyTool, currentWriteMode, hasMethodOverride, isPausedStatus, pausedOnlyMessage, pausedOnlyRefusal, pausedTargetOf } from "../safety/write-mode.js";
 import { getAccessToken, hashToken } from "../auth/token-store.js";
 import { logger } from "../utils/logger.js";
 import { RateLimiter, type RequestContext } from "./rate-limiter.js";
@@ -264,6 +264,31 @@ export class MetaApiClient {
     return url.toString();
   }
 
+  /** On a paused-only connection: refuse what would start delivery, before anything is sent. */
+  private async assertPausedOnly(method: string, url: string, path: string, body: unknown): Promise<void> {
+    const refuse = (why: string) => new McpError(ErrorCode.InvalidRequest, pausedOnlyMessage(why));
+    if (method !== "POST") {
+      if (hasMethodOverride(url)) throw refuse("A request that overrides its method is not sent.");
+      return;
+    }
+    const refusal = pausedOnlyRefusal(path, body);
+    if (refusal) throw new McpError(ErrorCode.InvalidRequest, refusal);
+    const tool = currentPausedOnlyTool();
+    if (!tool) throw refuse("A write that no tool of this connection makes is not sent.");
+    const target = pausedTargetOf(path, body, tool.rule);
+    if (!target || tool.paused.has(target)) return;
+    let status: unknown;
+    try {
+      status = (await this.get<{ configured_status?: unknown }>(`/${target}`, { fields: "configured_status" })).configured_status;
+    } catch {
+      throw refuse(`Could not confirm that ${target} is paused.`);
+    }
+    if (!isPausedStatus(status)) {
+      throw refuse(`${target} is ${typeof status === "string" ? status : "not paused"}: here only a paused campaign, ad set or ad is changed; pause, archive or delete it instead.`);
+    }
+    tool.paused.add(target);
+  }
+
   private async execute<T>(
     method: string,
     url: string,
@@ -273,10 +298,7 @@ export class MetaApiClient {
     scope?: RequestScope,
   ): Promise<T> {
     // A paused-only connection never sends what would start delivery (src/safety/write-mode.ts).
-    if (method === "POST" && currentWriteMode() === "paused-only") {
-      const refusal = pausedOnlyRefusal(path, options?.body);
-      if (refusal) throw new McpError(ErrorCode.InvalidRequest, refusal);
-    }
+    if (currentWriteMode() === "paused-only") await this.assertPausedOnly(method, url, path, options?.body);
     const token = getAccessToken();
     const tokenHash = hashToken(token);
     const accountId = scope?.accountId ?? extractAccountId(path);

@@ -646,7 +646,7 @@ export function mountAuthorization(app: express.Express, serverUrl: URL, multiTe
 export async function startHttpTransport(
   createServer: () => McpServer,
   port: number,
-): Promise<void> {
+): Promise<import("node:http").Server> {
   const app = express();
   const isProduction = process.env.NODE_ENV === "production";
   const config = resolveSecurityConfig();
@@ -811,7 +811,7 @@ export async function startHttpTransport(
   if (isApiKeyConfigured()) authModes.push("API Key");
   authModes.push(config.multiTenantEnabled ? "Meta OAuth" : "OAuth 2.1");
 
-  app.listen(port, () => {
+  return app.listen(port, () => {
     logger.info(
       {
         port,
