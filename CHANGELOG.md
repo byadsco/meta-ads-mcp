@@ -9,6 +9,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- **Paused-only connections** (`X-Ads-Write-Mode: paused-only`). A request carrying the header never makes Meta start delivery: campaigns, ad sets and ads are created `PAUSED`, copies with `status_option` `PAUSED`, nothing is set `ACTIVE` and no rule that unpauses is created. A write that would is refused before it is sent, in the Graph client, where every tool's writes pass. Any value of the header turns it on, so a typo does not let writes through. The connection's server instructions say what it means, and that creating paused objects needs no confirmation. Meant for agents that build campaigns for a person to activate (ByAds Ops sends it as a static header).
+
 - **`ads_delete_ad_creative` deletes an ad creative** (171 → 172 tools), such as test creatives or replacements no ad uses. It cannot be undone.
   - It first reads the ID with a field only a creative has, and deletes nothing when that read fails: `DELETE /{id}` removes whatever object the ID names, so an ad, campaign or post ID passed by mistake would otherwise go.
   - Meta refuses to delete a creative an ad still uses (subcode 3858800): the ad has to move to another creative, or be deleted or archived, first. The tool passes that refusal on.

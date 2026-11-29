@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { writeModeMiddleware } from "../safety/write-mode.js";
 import { isIP } from "node:net";
 import express from "express";
 import cors from "cors";
@@ -672,6 +673,7 @@ export async function startHttpTransport(
         "X-API-Key",
         "X-Meta-Token",
         "Mcp-Session-Id",
+        "X-Ads-Write-Mode",
       ],
       maxAge: 600,
     }),
@@ -754,7 +756,7 @@ export async function startHttpTransport(
   const auth = createCombinedAuthMiddleware(oauthBearerAuth);
   const metaTokenMw = buildMetaTokenMiddleware(serverUrl, config.multiTenantEnabled);
 
-  app.post("/mcp", auth, metaTokenMw, async (req, res) => {
+  app.post("/mcp", auth, metaTokenMw, writeModeMiddleware, async (req, res) => {
     try {
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined,

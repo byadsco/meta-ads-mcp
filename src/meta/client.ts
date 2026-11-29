@@ -1,4 +1,5 @@
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { currentWriteMode, pausedOnlyRefusal } from "../safety/write-mode.js";
 import { getAccessToken, hashToken } from "../auth/token-store.js";
 import { logger } from "../utils/logger.js";
 import { RateLimiter, type RequestContext } from "./rate-limiter.js";
@@ -271,6 +272,11 @@ export class MetaApiClient {
     skipTokenParam = false,
     scope?: RequestScope,
   ): Promise<T> {
+    // A paused-only connection never sends what would start delivery (src/safety/write-mode.ts).
+    if (method === "POST" && currentWriteMode() === "paused-only") {
+      const refusal = pausedOnlyRefusal(path, options?.body);
+      if (refusal) throw new McpError(ErrorCode.InvalidRequest, refusal);
+    }
     const token = getAccessToken();
     const tokenHash = hashToken(token);
     const accountId = scope?.accountId ?? extractAccountId(path);

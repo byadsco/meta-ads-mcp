@@ -452,6 +452,18 @@ X-Meta-Token: <meta_token>
 Content-Type: application/json
 ```
 
+### Paused-only connections
+
+A client that sends `X-Ads-Write-Mode: paused-only` on its requests (a static header, with any of the auth modes above) can build campaigns but never start delivery:
+
+- every campaign, ad set and ad is created `PAUSED`, and a copy is made with `status_option` `PAUSED`;
+- nothing is set `ACTIVE`, and no automated rule that unpauses is created;
+- a request that would do any of that is refused before it reaches Meta, with the reason.
+
+It is enforced in the Graph client, where every write passes, so no tool skips it. Any value of the header counts: a misspelt one still keeps things paused. A person activates what was created, in Ads Manager. The server instructions of such a connection say so, and that creating paused objects needs no confirmation.
+
+A lead form cannot be set back to `ACTIVE` over such a connection either: the rule is "nothing is set `ACTIVE`".
+
 ### Other MCP clients
 
 Any client that speaks the [Model Context Protocol](https://modelcontextprotocol.io) over Streamable HTTP works — Cline, Continue, Cursor, custom Anthropic SDK or OpenAI SDK integrations, etc. Point them at `https://<SERVER_URL>/mcp`.
