@@ -20,8 +20,9 @@ const form = (params: Record<string, string>) => new URLSearchParams(params).toS
 describe("writeModeFromHeader", () => {
   it("is normal without the header and paused-only with it, whatever it says", () => {
     expect(writeModeFromHeader(undefined)).toBe("normal");
-    expect(writeModeFromHeader("")).toBe("normal");
-    expect(writeModeFromHeader("   ")).toBe("normal");
+    // Sent blank, it was still asked for.
+    expect(writeModeFromHeader("")).toBe("paused-only");
+    expect(writeModeFromHeader("   ")).toBe("paused-only");
     expect(writeModeFromHeader("paused-only")).toBe("paused-only");
     expect(writeModeFromHeader("PAUSED-ONLY")).toBe("paused-only");
     // A value it does not know is not a way out: a typo still keeps things paused.
@@ -150,6 +151,7 @@ describe("the write tools on a paused-only connection", () => {
     "ads_update_spend_cap", "ads_assign_user_to_asset", "ads_remove_user_from_asset", "ads_update_ad_content",
     "ads_delete_campaign", "ads_delete_ad_set", "ads_delete_ad", "ads_delete_ad_creative", "ads_delete_test_lead",
     "ads_delete_comment", "whatsapp_delete_template", "whatsapp_delete_flow", "whatsapp_delete_qr_code",
+    "whatsapp_deregister_phone", "whatsapp_deprecate_flow", "whatsapp_unsubscribe_webhook",
   ].sort();
   const EXPECTED_PAUSED_TARGET = ["ads_activate_entity", "ads_update_ad", "ads_update_ad_set", "ads_update_ad_url_tags", "ads_update_campaign"];
 
@@ -295,8 +297,26 @@ describe("the Graph client in paused-only mode", () => {
       expect(fetch).not.toHaveBeenCalled();
     });
 
-    it("is the only kind that asks: other tools write to their own objects", async () => {
+    it("lets another tool write to its own object, which has no configured_status", async () => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        mockFetchResponse({ error: { message: "(#100) Tried accessing nonexisting field (configured_status) on node type (Comment)", code: 100, type: "OAuthException" } }, { status: 400 }),
+      );
       await pausedOnly(() => runAsTool("ads_hide_comment", "allow", () => client.postForm("/555", { is_hidden: "true" })));
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(new URLSearchParams(String(vi.mocked(fetch).mock.calls[1]![1]!.body)).get("status")).toBeNull();
+    });
+
+    it("treats another tool's write to a campaign, ad set or ad as an edit of one: refused when it runs", async () => {
+      vi.mocked(fetch).mockResolvedValueOnce(status("ACTIVE"));
+      await expect(
+        pausedOnly(() => runAsTool("whatsapp_update_flow", "allow", () => client.post("/444", { name: "renamed" }))),
+      ).rejects.toThrow(/444 is ACTIVE/);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends nothing from another tool when it cannot tell what the node is", async () => {
+      vi.mocked(fetch).mockResolvedValueOnce(mockFetchResponse({ error: { message: "boom", code: 1 } }, { status: 500 }));
+      await expect(pausedOnly(() => runAsTool("ads_hide_comment", "allow", () => client.postForm("/555", { is_hidden: "true" })))).rejects.toThrow(/Could not confirm/);
       expect(fetch).toHaveBeenCalledTimes(1);
     });
   });

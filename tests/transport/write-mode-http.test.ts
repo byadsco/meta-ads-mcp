@@ -151,6 +151,50 @@ describe("X-Ads-Write-Mode on the real /mcp route", () => {
     }
   });
 
+  it("never writes to a running ad set, whichever registered write tool is given its id", async () => {
+    const listed = (await rpc("tools/list", {}, true)).tools as Array<{
+      name: string;
+      annotations?: { readOnlyHint?: boolean };
+      inputSchema: { properties?: Record<string, Record<string, unknown>>; required?: string[] };
+    }>;
+    const writes = listed.filter((t) => t.annotations?.readOnlyHint !== true);
+    expect(writes.length).toBeGreaterThan(40);
+    /** The required arguments, naming ad set 444 wherever an id goes and a plain value elsewhere. */
+    const argsFor = (schema: { properties?: Record<string, Record<string, unknown>>; required?: string[] }) =>
+      Object.fromEntries(
+        Object.entries(schema.properties ?? {}).filter(([name]) => (schema.required ?? []).includes(name)).map(([name, prop]) => {
+          if (Array.isArray(prop.enum)) return [name, prop.enum[0]];
+          if (prop.type === "number" || prop.type === "integer") return [name, 1];
+          if (prop.type === "boolean") return [name, false];
+          if (prop.type === "array") return [name, [/id/.test(name) ? "444" : "x"]];
+          if (prop.type === "object") return [name, {}];
+          return [name, /id$|_id|ids?$/.test(name) ? "444" : "renamed"];
+        }),
+      );
+    graphCalls.length = 0;
+    fakeGraph();
+    try {
+      // The tools whose own objects share the id space, with arguments their schemas take.
+      const named: Record<string, Record<string, unknown>> = {
+        whatsapp_update_flow: { flow_id: "444", name: "renamed" },
+        whatsapp_update_template: { template_id: "444", category: "MARKETING" },
+        ads_hide_comment: { comment_id: "444", is_hidden: true },
+      };
+      const reached: string[] = [];
+      for (const tool of writes) {
+        const before = graphCalls.length;
+        await rpc("tools/call", { name: tool.name, arguments: named[tool.name] ?? argsFor(tool.inputSchema) }, true);
+        if (graphCalls.slice(before).some((c) => c.method === "GET" && c.path === "/444")) reached.push(tool.name);
+      }
+      expect(graphCalls.filter((c) => c.method !== "GET" && c.path === "/444")).toEqual([]);
+      // Each of them reached the guard: it read 444, found it running, and sent nothing.
+      for (const name of Object.keys(named)) expect(reached, name).toContain(name);
+    } finally {
+      vi.unstubAllGlobals();
+      graphCalls.length = 0;
+    }
+  });
+
   it("makes the connection paused-only, and only that one, even at the same time", async () => {
     const [paused, normal] = await Promise.all([initialize(true), initialize(false)]);
     expect(String(paused.instructions)).toContain(PAUSED_ONLY_INSTRUCTIONS);

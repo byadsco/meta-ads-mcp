@@ -1,5 +1,5 @@
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
-import { currentPausedOnlyTool, currentWriteMode, hasMethodOverride, isPausedStatus, withStatusPaused, writePauses, pausedOnlyMessage, pausedOnlyRefusal, pausedTargetOf } from "../safety/write-mode.js";
+import { currentPausedOnlyTool, currentWriteMode, hasMethodOverride, isPausedStatus, withStatusPaused, writePauses, bareNodeOf, hasNoConfiguredStatus, pausedOnlyMessage, pausedOnlyRefusal, pausedTargetOf } from "../safety/write-mode.js";
 import { getAccessToken, hashToken } from "../auth/token-store.js";
 import { logger } from "../utils/logger.js";
 import { RateLimiter, type RequestContext } from "./rate-limiter.js";
@@ -280,15 +280,20 @@ export class MetaApiClient {
     if (refusal) throw new McpError(ErrorCode.InvalidRequest, refusal);
     const tool = currentPausedOnlyTool();
     if (!tool) throw refuse("A write that no tool of this connection makes is not sent.");
-    const target = pausedTargetOf(path, tool.rule);
-    if (target === "refuse") throw refuse("This tool edits a campaign, ad set or ad by its numeric id; that path is not one.");
+    const tagged = pausedTargetOf(path, tool.rule);
+    if (tagged === "refuse") throw refuse("This tool edits a campaign, ad set or ad by its numeric id; that path is not one.");
+    // Every id is one space: whatever tool writes to a node itself may be writing to a campaign, ad set or ad.
+    const target = tagged ?? bareNodeOf(path);
     if (!target) return body;
     if (!tool.paused.has(target)) {
       // Read even when the write pauses: the read is what proves the id is a campaign, ad set or ad and not a rule.
       let status: unknown;
       try {
         status = (await this.get<{ configured_status?: unknown }>(`/${target}`, { fields: "configured_status" })).configured_status;
-      } catch {
+      } catch (error) {
+        // A tool's own kind of object (a flow, a template, a comment) has no configured_status, and Meta says so in
+        // these words; any other failure, or a tool that edits delivery objects, sends nothing.
+        if (tool.rule !== "paused-target" && hasNoConfiguredStatus(error)) return body;
         throw refuse(`Could not confirm that ${target} is paused.`);
       }
       if (typeof status !== "string") throw refuse(`${target} is not a campaign, ad set or ad.`);

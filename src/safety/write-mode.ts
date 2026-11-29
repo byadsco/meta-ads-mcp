@@ -82,7 +82,7 @@ export const PAUSED_ONLY_WRITE_TOOLS: Readonly<Record<string, PausedOnlyRule>> =
   ads_duplicate_ad: "allow",
   ads_boost_ig_post: "allow",
   whatsapp_register_phone: "allow",
-  whatsapp_deregister_phone: "allow",
+  whatsapp_deregister_phone: "excluded",
   whatsapp_request_verification_code: "allow",
   whatsapp_verify_code: "allow",
   whatsapp_update_business_profile: "allow",
@@ -92,13 +92,13 @@ export const PAUSED_ONLY_WRITE_TOOLS: Readonly<Record<string, PausedOnlyRule>> =
   whatsapp_create_flow: "allow",
   whatsapp_update_flow: "allow",
   whatsapp_publish_flow: "allow",
-  whatsapp_deprecate_flow: "allow",
+  whatsapp_deprecate_flow: "excluded",
   whatsapp_delete_flow: "excluded",
   whatsapp_create_qr_code: "allow",
   whatsapp_update_qr_code: "allow",
   whatsapp_delete_qr_code: "excluded",
   whatsapp_subscribe_webhook: "allow",
-  whatsapp_unsubscribe_webhook: "allow",
+  whatsapp_unsubscribe_webhook: "excluded",
   ads_library_register_apify_token: "allow",
   ads_library_delete_apify_token: "allow",
   ads_library_scrape: "allow",
@@ -121,9 +121,9 @@ export interface PausedOnlyToolContext {
 const toolStorage = new AsyncLocalStorage<PausedOnlyToolContext>();
 
 /** Without the header, normal. With it, paused-only whatever it says: a misspelt value never lets a write through. */
+/** Paused-only whenever the header is there, even empty: a client that sends it blank asked for it. */
 export function writeModeFromHeader(value: string | string[] | undefined): WriteMode {
-  const text = Array.isArray(value) ? value.join(",") : (value ?? "");
-  return text.trim() ? "paused-only" : "normal";
+  return value === undefined ? "normal" : "paused-only";
 }
 
 export function runWithWriteMode<T>(mode: WriteMode, fn: () => T): T {
@@ -319,6 +319,16 @@ export function withStatusPaused(body: unknown): FormData | string | null {
   for (const key of [...params.keys()]) if (canonical(key) === "status") params.delete(key);
   params.set("status", "PAUSED");
   return params.toString();
+}
+
+/** The numeric node a POST writes to itself (`/444`), whatever tool sends it; null for an edge or the account. */
+export function bareNodeOf(path: string): string | null {
+  return NODE_WRITE.exec(graphPath(path))?.[1] ?? null;
+}
+
+/** Meta's answer to reading configured_status on an object that has none (a flow, a template, a comment, a rule). */
+export function hasNoConfiguredStatus(error: unknown): boolean {
+  return error instanceof Error && /nonexisting field \(configured_status\)/i.test(error.message);
 }
 
 /** Whether a write pauses what it writes to: the one change made to a campaign, ad set or ad that is not paused. */
