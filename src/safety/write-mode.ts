@@ -163,7 +163,7 @@ export function restrictToPausedOnly(server: McpServer): void {
 }
 
 /** Added to the server instructions on a paused-only connection. */
-export const PAUSED_ONLY_INSTRUCTIONS = `This connection is paused-only (X-Ads-Write-Mode), for building: campaigns, ad sets, ads and copies are created PAUSED, nothing is set ACTIVE, a campaign, ad set or ad that is not paused can only be paused, and nothing is deleted, archived or disabled. Tools that act on what already runs (rules, existing audiences, budget schedules, the spend cap, A/B tests, the generic updater) and the delete tools are not offered. A person activates or removes what you build in Ads Manager. Creating paused objects needs no confirmation.`;
+export const PAUSED_ONLY_INSTRUCTIONS = `This connection is paused-only (X-Ads-Write-Mode), for building: campaigns, ad sets, ads and copies are created PAUSED, nothing is set ACTIVE, a campaign, ad set or ad that is not paused can only be paused, and nothing is deleted, archived or disabled. Tools that act on what already runs (rules, existing audiences, budget schedules, the spend cap, A/B tests, the generic updater) and the delete tools are not offered. A person activates or removes what you build in Ads Manager. Creating paused objects needs no confirmation. An automated rule a person set up may still unpause what is paused (dayparting, a scheduled launch): before you change a paused object's budget, bid, schedule, targeting or creative, read the account's rules (ads_get_ad_rules) and tell the person if one could unpause it.`;
 
 /** The only status a paused-only write sends: ARCHIVED, DELETED or DISABLED, sent to another kind of object's id, removes a rule. */
 const SAFE_STATUS = new Set(["PAUSED"]);
