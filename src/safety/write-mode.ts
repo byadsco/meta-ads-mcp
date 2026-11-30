@@ -120,8 +120,10 @@ export interface PausedOnlyToolContext {
 }
 const toolStorage = new AsyncLocalStorage<PausedOnlyToolContext>();
 
-/** Without the header, normal. With it, paused-only whatever it says: a misspelt value never lets a write through. */
-/** Paused-only whenever the header is there, even empty: a client that sends it blank asked for it. */
+/**
+ * Without the header, normal. With it, paused-only whatever it says, even blank: a misspelt or empty value never
+ * lets a write through.
+ */
 export function writeModeFromHeader(value: string | string[] | undefined): WriteMode {
   return value === undefined ? "normal" : "paused-only";
 }
