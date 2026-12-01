@@ -346,11 +346,11 @@ describe("registerCreativeTools", () => {
   });
 
   describe("ads_create_ad_creative handler", () => {
-    it("fails locally when a scratch video creative is missing thumbnail data", async () => {
+    it("without a thumbnail, a scratch video creative asks Meta for the video's own and says to wait when there is none yet", async () => {
       const server = createMockMcpServer();
       registerCreativeTools(server as never);
 
-      vi.stubGlobal("fetch", vi.fn());
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(mockFetchResponse({ status: { video_status: "processing" }, thumbnails: { data: [] } })));
 
       const handler = server._registeredTools[2].handler;
       await expect(handler({
@@ -369,9 +369,28 @@ describe("registerCreativeTools", () => {
         object_story_id: undefined,
         source_instagram_media_id: undefined,
         url_tags: undefined,
-      })).rejects.toThrow(/require image_hash or image_url as a thumbnail/i);
+      })).rejects.toThrow(/no thumbnail for video 800123 yet: it is still processing/i);
 
-      expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+      // Only the read of the video: nothing was created.
+      expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+      expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain("/800123?");
+    });
+
+    it("without a thumbnail, a scratch video creative uses the one Meta prefers", async () => {
+      const server = createMockMcpServer();
+      registerCreativeTools(server as never);
+      const thumbs = { status: { video_status: "ready" }, thumbnails: { data: [{ uri: "https://scontent.example/a.jpg" }, { uri: "https://scontent.example/pref.jpg", is_preferred: true }] } };
+      vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) =>
+        init?.method === "POST" ? mockFetchResponse({ id: "9001" }) : String(url).includes("/800123?") ? mockFetchResponse(thumbs) : mockFetchResponse({ id: "9001", object_story_spec: {} })));
+      const handler = server._registeredTools[2].handler;
+      const out = (await handler({
+        account_id: "act_123", name: "Video", page_id: "6001", video_id: "800123", link_url: "https://example.com",
+        message: "Texto", headline: "Headline", call_to_action_type: "APPLY_NOW",
+      })) as { content: Array<{ text: string }> };
+      const post = vi.mocked(fetch).mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "POST")!;
+      const body = String((post[1] as RequestInit).body);
+      expect(decodeURIComponent(body)).toContain("https://scontent.example/pref.jpg");
+      expect(out.content.map((c) => c.text).join("\n")).toMatch(/video's own/);
     });
   });
 

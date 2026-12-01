@@ -82,13 +82,17 @@ export function registerInsightsTools(server: McpServer): void {
           .optional()
           .describe("Time increment for series data — number of days, 'monthly', or 'all_days'"),
         limit: z.number().min(1).max(1000).default(100),
+        video_rates: z
+          .boolean()
+          .default(false)
+          .describe("Add hook_rate (3-second plays ÷ impressions) and hold_rate (ThruPlays ÷ 3-second plays), in %, to each row; the fields they need are requested too"),
       },
       annotations: { ...READ },
     },
     async ({
       object_id, level, time_range, date_preset, breakdowns,
       fields, action_attribution_windows, use_unified_attribution_setting,
-      filtering, time_increment, limit,
+      filtering, time_increment, limit, video_rates,
     }) => {
       const objectId = validateMetaId(object_id, "object");
       enforceInsightsGuardrails({
@@ -99,7 +103,8 @@ export function registerInsightsTools(server: McpServer): void {
         is_async: false,
       });
 
-      const fieldsParam = buildFieldsParam(fields, [...INSIGHTS_DEFAULT_FIELDS]);
+      const baseFields = buildFieldsParam(fields, [...INSIGHTS_DEFAULT_FIELDS]);
+      const fieldsParam = video_rates ? withVideoRateFields(baseFields) : baseFields;
 
       const params: Record<string, string | number | boolean> = {
         fields: fieldsParam,
@@ -125,7 +130,7 @@ export function registerInsightsTools(server: McpServer): void {
         params,
       );
 
-      const insights = response.data ?? [];
+      const insights = video_rates ? (response.data ?? []).map(withVideoRates) : (response.data ?? []);
 
       if (insights.length === 0) {
         return {
@@ -152,4 +157,40 @@ export function registerInsightsTools(server: McpServer): void {
 
   // Note: ads_get_account_insights from v2 has been replaced by
   // ads_insights_advertiser_context (see insights-views.ts).
+}
+
+// ─── Hook rate and hold rate ─────────────────────────────────
+
+/** What hook_rate and hold_rate are computed from. */
+const VIDEO_RATE_FIELDS = ["impressions", "actions", "video_thruplay_watched_actions"];
+
+export function withVideoRateFields(fields: string): string {
+  const have = new Set(fields.split(",").map((f) => f.trim()));
+  return [fields, ...VIDEO_RATE_FIELDS.filter((f) => !have.has(f))].filter(Boolean).join(",");
+}
+
+function numberOf(value: unknown): number | undefined {
+  const parsed = typeof value === "number" ? value : typeof value === "string" ? Number.parseFloat(value) : NaN;
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+/** The value of one action type in Meta's action breakdown (`[{action_type, value}]`). */
+function actionOf(list: unknown, type: string): number | undefined {
+  if (!Array.isArray(list)) return undefined;
+  const entry = list.find((e) => (e as { action_type?: unknown })?.action_type === type) as { value?: unknown } | undefined;
+  return numberOf(entry?.value);
+}
+
+const rate = (part: number | undefined, whole: number | undefined): number | null =>
+  part === undefined || whole === undefined || whole <= 0 ? null : Math.round((part / whole) * 10_000) / 100;
+
+/**
+ * Adds hook_rate (3-second video plays, Meta's `video_view` action, over impressions) and hold_rate (ThruPlays over
+ * 3-second plays), in percent with two decimals; null where a count is missing or its base is zero.
+ */
+export function withVideoRates<T extends object>(row: T): T & { hook_rate: number | null; hold_rate: number | null } {
+  const record = row as Record<string, unknown>;
+  const plays3s = actionOf(record.actions, "video_view");
+  const thruplays = actionOf(record.video_thruplay_watched_actions, "video_view");
+  return { ...row, hook_rate: rate(plays3s, numberOf(record.impressions)), hold_rate: rate(thruplays, plays3s) };
 }
