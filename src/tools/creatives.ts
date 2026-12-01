@@ -1134,7 +1134,10 @@ const CREATIVE_ADS_SCAN = 5000;
 
 /** How long an upload waits at most for Meta to finish processing the video. */
 export const VIDEO_READY_WAIT_MS = 60_000;
-/** A call that waits (video processing) or does several uploads ends by this much after it starts: inside a client's 100 s. */
+/**
+ * What waits and batches may use of a call, counted from its start: the video wait and every image of a batch end by
+ * then, inside a client's 100 s. The single video upload and a single image keep the client's own limits.
+ */
 export const CALL_BUDGET_MS = 80_000;
 const VIDEO_READY_POLL_MS = 5_000;
 /** The longest one status read may take; a read that cannot get at least MIN_READ_MS of the budget is not sent. */
