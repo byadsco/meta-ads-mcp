@@ -41,7 +41,7 @@ export { MAX_HEADLINE_LENGTH };
 const cardSchema = z.object({
   image_hash: z.string().optional().describe("Image hash from ads_upload_ad_image"),
   image_url: z.string().optional().describe("Image URL (alternative to image_hash)"),
-  video_id: z.string().optional().describe("Video ID; its thumbnail is image_hash or image_url, or the video's own when neither is given"),
+  video_id: z.string().optional().describe("Video ID; needs image_hash or image_url as its thumbnail"),
   link_url: z.string().optional().describe("Where this card leads. Defaults to the ad's link_url"),
   headline: z.string().max(MAX_HEADLINE_LENGTH).optional().describe("Card headline"),
   description: z.string().optional().describe("Card description"),
@@ -770,15 +770,22 @@ export function registerCreativeTools(server: McpServer): void {
       },
       annotations: { ...UPLOAD },
     },
-    async ({ account_id, image_url, image_urls, name }) => {
+    async ({ account_id, image_url, image_urls, name }, extra) => {
       const id = normalizeAccountId(account_id);
       if ((image_url === undefined) === (image_urls === undefined)) throw new Error("Pass image_url or image_urls, one of them.");
       if (image_urls) {
+        // One deadline for the whole call, inside an MCP client's budget: an image that would not fit is not started.
+        const deadline = clockSeam.now() + CALL_BUDGET_MS;
         const lines: string[] = [];
         let ok = 0;
         for (const [i, url] of image_urls.entries()) {
+          const left = deadline - clockSeam.now();
+          if (extra?.signal?.aborted || left < IMAGE_MIN_MS) {
+            lines.push(`${i + 1}. Not started: ${extra?.signal?.aborted ? "the call was cancelled" : "the call ran out of time"}. Upload it in another call.`);
+            continue;
+          }
           try {
-            const uploaded = await uploadOneImage(id, url, name ? `${name} ${i + 1}` : undefined);
+            const uploaded = await uploadOneImage(id, url, name ? `${name} ${i + 1}` : undefined, { deadline, signal: extra?.signal });
             ok += 1;
             lines.push(`${i + 1}. Hash: ${uploaded.hash}\n   URL: ${uploaded.url}`);
           } catch (err) {
@@ -957,7 +964,8 @@ export function registerCreativeTools(server: McpServer): void {
       },
       annotations: { ...UPLOAD },
     },
-    async ({ account_id, file_url, source_instagram_media_id, name, title, description, wait_ready }) => {
+    async ({ account_id, file_url, source_instagram_media_id, name, title, description, wait_ready }, extra) => {
+      const callStart = clockSeam.now();
       const id = normalizeAccountId(account_id);
 
       const body: Record<string, string | number | boolean> = {};
@@ -987,13 +995,13 @@ export function registerCreativeTools(server: McpServer): void {
         body,
       );
 
-      const ready = wait_ready && /^\d+$/.test(result.id) ? await waitForVideo(result.id) : null;
+      const ready = wait_ready && /^\d+$/.test(result.id) ? await waitForVideo(result.id, callStart + CALL_BUDGET_MS, extra?.signal) : null;
       const state = ready
         ? ready.status === "ready"
           ? `\nStatus: ready${ready.thumbnailUrl ? `\nThumbnail: ${ready.thumbnailUrl}` : ""}`
           : ready.status === "error"
             ? "\nStatus: Meta could not process this video. Check it with ads_get_video_details; upload another file."
-            : `\nStatus: ${ready.status}${ready.progress !== undefined ? ` (${ready.progress}%)` : ""}: still processing after ${VIDEO_READY_WAIT_MS / 1000} s. Check it with ads_get_video_details before creating the ad.`
+            : `\nStatus: ${ready.status}${ready.progress !== undefined ? ` (${ready.progress}%)` : ""}: not ready yet. Check it with ads_get_video_details before creating the ad.`
         : "";
       return {
         content: [
@@ -1124,18 +1132,23 @@ const CREATIVE_ADS_SCAN = 5000;
 
 // ─── Video processing and thumbnails ─────────────────────────
 
-/** How long an upload waits for Meta to finish processing the video: inside an MCP client's call budget. */
+/** How long an upload waits at most for Meta to finish processing the video. */
 export const VIDEO_READY_WAIT_MS = 60_000;
+/** A call that waits (video processing) or does several uploads ends by this much after it starts: inside a client's 100 s. */
+export const CALL_BUDGET_MS = 80_000;
 const VIDEO_READY_POLL_MS = 5_000;
-export const videoWaitSeam = { sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)), now: () => Date.now() };
+/** The longest one status read may take; a read that cannot get at least MIN_READ_MS of the budget is not sent. */
+export const VIDEO_READ_TIMEOUT_MS = 10_000;
+const MIN_READ_MS = 2_000;
+export const clockSeam = { sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)), now: () => Date.now() };
 
 interface VideoState {
   status?: { video_status?: string; processing_progress?: number };
   thumbnails?: { data?: Array<{ uri?: string; is_preferred?: boolean }> };
 }
 
-async function readVideoState(videoId: string): Promise<VideoState> {
-  return metaApiClient.get<VideoState>(`/${videoId}`, { fields: "status,thumbnails{uri,is_preferred}" });
+async function readVideoState(videoId: string, timeoutMs?: number): Promise<VideoState> {
+  return metaApiClient.get<VideoState>(`/${videoId}`, { fields: "status,thumbnails{uri,is_preferred}" }, timeoutMs === undefined ? undefined : { timeoutMs });
 }
 
 function preferredThumbnail(state: VideoState): string | undefined {
@@ -1143,34 +1156,45 @@ function preferredThumbnail(state: VideoState): string | undefined {
   return (thumbs.find((t) => t.is_preferred) ?? thumbs[0])?.uri;
 }
 
-/** The thumbnail Meta made for a video, or an error saying to wait for it. */
+/** The thumbnail Meta made for a video, or an error saying to wait for it. It is a URL Meta will fetch: checked like one the caller gives. */
 async function videoThumbnail(videoId: string): Promise<string> {
   const uri = preferredThumbnail(await readVideoState(videoId));
   if (!uri) {
     throw new Error(`Meta has no thumbnail for video ${videoId} yet: it is still processing. Wait (ads_get_video_details shows its status) or pass image_hash or image_url.`);
   }
+  try {
+    await assertSafePublicUrl(uri);
+  } catch (err) {
+    if (err instanceof UnsafeUrlError) throw new Error(`The video's own thumbnail is not a public address (${err.message}): pass image_hash or image_url.`);
+    throw err;
+  }
   return uri;
 }
 
 /**
- * Waits for an uploaded video to be ready, up to VIDEO_READY_WAIT_MS: its status ("ready", "processing", "error"
- * or "unknown") and, when Meta made it, its preferred thumbnail. A read that fails ends the wait as "unknown".
+ * Waits for an uploaded video to be ready, up to VIDEO_READY_WAIT_MS and never past `deadline` (each read bounded by
+ * what is left, never retried): its status ("ready", "processing", "error" or "unknown") and, when Meta made it, its
+ * preferred thumbnail. A read that fails, a cancelled call or no time left ends the wait with the last status seen.
  */
-export async function waitForVideo(videoId: string): Promise<{ status: string; progress?: number; thumbnailUrl?: string }> {
-  const until = videoWaitSeam.now() + VIDEO_READY_WAIT_MS;
+export async function waitForVideo(
+  videoId: string,
+  deadline: number,
+  signal?: AbortSignal,
+): Promise<{ status: string; progress?: number; thumbnailUrl?: string }> {
+  const until = Math.min(clockSeam.now() + VIDEO_READY_WAIT_MS, deadline);
+  let last: { status: string; progress?: number; thumbnailUrl?: string } = { status: "unknown" };
   for (;;) {
+    const left = until - clockSeam.now();
+    if (signal?.aborted || left < MIN_READ_MS) return last;
     let state: VideoState;
     try {
-      state = await readVideoState(videoId);
+      state = await readVideoState(videoId, Math.min(VIDEO_READ_TIMEOUT_MS, left));
     } catch {
-      return { status: "unknown" };
+      return last;
     }
-    const status = state.status?.video_status ?? "unknown";
-    const thumbnailUrl = preferredThumbnail(state);
-    if (status === "ready" || status === "error" || videoWaitSeam.now() + VIDEO_READY_POLL_MS > until) {
-      return { status, progress: state.status?.processing_progress, thumbnailUrl };
-    }
-    await videoWaitSeam.sleep(VIDEO_READY_POLL_MS);
+    last = { status: state.status?.video_status ?? "unknown", progress: state.status?.processing_progress, thumbnailUrl: preferredThumbnail(state) };
+    if (last.status === "ready" || last.status === "error" || clockSeam.now() + VIDEO_READY_POLL_MS + MIN_READ_MS > until) return last;
+    await clockSeam.sleep(VIDEO_READY_POLL_MS);
   }
 }
 
@@ -1179,12 +1203,25 @@ export async function waitForVideo(videoId: string): Promise<{ status: string; p
 /** Meta's own limit for an ad image. */
 export const AD_IMAGE_MAX_BYTES = 30 * 1024 * 1024;
 export const MAX_IMAGES_PER_UPLOAD = 10;
+/** An image of a batch is started only with this much of the call's budget left. */
+export const IMAGE_MIN_MS = 20_000;
 
-/** Downloads one public image (its host and every redirect checked) and uploads it to the account's ad images. */
-async function uploadOneImage(accountPath: string, imageUrl: string, name: string | undefined): Promise<{ hash: string; url: string; name?: string }> {
+/**
+ * Downloads one public image (its host and every redirect checked) and uploads it to the account's ad images. In a
+ * batch, both fit the call's deadline: the download gets at most half of what is left, the upload the rest, unretried.
+ */
+async function uploadOneImage(
+  accountPath: string,
+  imageUrl: string,
+  name: string | undefined,
+  bound?: { deadline: number; signal?: AbortSignal },
+): Promise<{ hash: string; url: string; name?: string }> {
   let downloaded: Awaited<ReturnType<typeof downloadSafePublicImage>>;
   try {
-    downloaded = await downloadSafePublicImage(imageUrl, { maxBytes: AD_IMAGE_MAX_BYTES });
+    downloaded = await downloadSafePublicImage(imageUrl, {
+      maxBytes: AD_IMAGE_MAX_BYTES,
+      ...(bound ? { deadlineMs: Math.max(1, Math.min(20_000, Math.floor((bound.deadline - clockSeam.now()) / 2))), signal: bound.signal } : {}),
+    });
   } catch (err) {
     if (err instanceof UnsafeUrlError) throw new Error(`Refusing to download image_url: ${err.message}`);
     throw err;
@@ -1195,10 +1232,18 @@ async function uploadOneImage(accountPath: string, imageUrl: string, name: strin
   imageBytes.set(downloaded.buffer);
   formData.set("filename", new Blob([imageBytes], { type: downloaded.contentType }), adImageFileName(name, downloaded.extension));
   if (name) formData.set("name", name);
-  const result = await metaApiClient.postMultipart<{ images: Record<string, { hash: string; url: string; name?: string }> }>(
-    `/${accountPath}/adimages`,
-    formData,
-  );
+  const left = bound ? bound.deadline - clockSeam.now() : undefined;
+  if (left !== undefined && left < MIN_READ_MS) throw new Error("not uploaded: the call ran out of time. Upload it in another call.");
+  let result: { images: Record<string, { hash: string; url: string; name?: string }> };
+  try {
+    result = await metaApiClient.postMultipart(`/${accountPath}/adimages`, formData, left === undefined ? undefined : { timeoutMs: left });
+  } catch (err) {
+    // Meta names an image by its bytes: uploading the same one again gives the same hash, never a second image.
+    if (left !== undefined && err instanceof Error && /timeout|timed out/i.test(err.message)) {
+      throw new Error("the upload took too long and may have gone through: uploading it again gives the same hash.");
+    }
+    throw err;
+  }
   const uploaded = Object.values(result.images ?? {})[0];
   if (!uploaded) throw new Error("Image upload failed — no image hash returned.");
   return uploaded;

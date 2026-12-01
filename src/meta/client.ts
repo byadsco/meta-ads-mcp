@@ -152,11 +152,12 @@ export class MetaApiClient {
   async postMultipart<T>(
     path: string,
     formData: FormData,
+    scope?: RequestScope,
   ): Promise<T> {
     const url = this.buildUrl(path);
     const token = getAccessToken();
     formData.set("access_token", token);
-    return this.execute<T>("POST", url, path, { body: formData }, true);
+    return this.execute<T>("POST", url, path, { body: formData }, true, scope);
   }
 
   async delete<T>(

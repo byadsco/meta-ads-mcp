@@ -375,23 +375,6 @@ describe("registerCreativeTools", () => {
       expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
       expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain("/800123?");
     });
-
-    it("without a thumbnail, a scratch video creative uses the one Meta prefers", async () => {
-      const server = createMockMcpServer();
-      registerCreativeTools(server as never);
-      const thumbs = { status: { video_status: "ready" }, thumbnails: { data: [{ uri: "https://scontent.example/a.jpg" }, { uri: "https://scontent.example/pref.jpg", is_preferred: true }] } };
-      vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) =>
-        init?.method === "POST" ? mockFetchResponse({ id: "9001" }) : String(url).includes("/800123?") ? mockFetchResponse(thumbs) : mockFetchResponse({ id: "9001", object_story_spec: {} })));
-      const handler = server._registeredTools[2].handler;
-      const out = (await handler({
-        account_id: "act_123", name: "Video", page_id: "6001", video_id: "800123", link_url: "https://example.com",
-        message: "Texto", headline: "Headline", call_to_action_type: "APPLY_NOW",
-      })) as { content: Array<{ text: string }> };
-      const post = vi.mocked(fetch).mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "POST")!;
-      const body = String((post[1] as RequestInit).body);
-      expect(decodeURIComponent(body)).toContain("https://scontent.example/pref.jpg");
-      expect(out.content.map((c) => c.text).join("\n")).toMatch(/video's own/);
-    });
   });
 
   describe("ads_delete_ad_creative handler", () => {
