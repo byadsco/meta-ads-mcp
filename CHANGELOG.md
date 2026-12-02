@@ -85,6 +85,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Security
 
+- **`cross-spawn` 7.0.6 → 7.1.2** (GHSA-ghv9-86vm-4v8m, critical: command injection on Windows when spawning batch files). It arrives through the MCP SDK, `google-gax` and eslint; the server never calls it and runs on Linux, but the advisory failed `npm audit --audit-level=high` in CI and in the deploy preflight. Lockfile only. 7.1.2 was taken before the usual 7-day wait on new releases, after checking the npm tarball byte for byte against the upstream `v7.1.2` tag.
 - **An OAuth code could be issued without signing in with Meta.**
   - **The gap.** The SDK answers every path under `/authorize`, while the session check (Meta login and the email allowlist) matched only `/authorize` and `/authorize/`. A request to `/authorize//` reached the SDK unchecked and got a code naming no user. A request with that bearer then ran on the server's own Meta token (the registered tokens or `META_ACCESS_TOKEN`).
   - **Now three checks close it:**
