@@ -346,11 +346,11 @@ describe("registerCreativeTools", () => {
   });
 
   describe("ads_create_ad_creative handler", () => {
-    it("fails locally when a scratch video creative is missing thumbnail data", async () => {
+    it("without a thumbnail, a scratch video creative asks Meta for the video's own and says to wait when there is none yet", async () => {
       const server = createMockMcpServer();
       registerCreativeTools(server as never);
 
-      vi.stubGlobal("fetch", vi.fn());
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(mockFetchResponse({ status: { video_status: "processing" }, thumbnails: { data: [] } })));
 
       const handler = server._registeredTools[2].handler;
       await expect(handler({
@@ -369,9 +369,11 @@ describe("registerCreativeTools", () => {
         object_story_id: undefined,
         source_instagram_media_id: undefined,
         url_tags: undefined,
-      })).rejects.toThrow(/require image_hash or image_url as a thumbnail/i);
+      })).rejects.toThrow(/no thumbnail for video 800123 yet: it is still processing/i);
 
-      expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+      // Only the read of the video: nothing was created.
+      expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+      expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain("/800123?");
     });
   });
 

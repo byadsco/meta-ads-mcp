@@ -463,7 +463,7 @@ export function registerCreativeTools(server: McpServer): void {
   server.registerTool(
     "ads_create_ad_creative",
     {
-      description: `${WRITE_WARNING}Create a new ad creative. Three modes: (1) Build from scratch with image/video + text via object_story_spec, (2) Promote an existing Facebook Page post via object_story_id ('Boost Post'), (3) Promote an existing Instagram post via source_instagram_media_id. The creative can then be used when creating ads. Built from scratch, it accepts up to ${MAX_TEXT_OPTIONS} primary texts, headlines and descriptions (primary_texts / headlines / descriptions), like Ads Manager's text options: Meta shows each person the combination likely to perform best. Pass either the single field (message / headline / description) or its list, not both. Important: scratch-built video creatives require a thumbnail via image_hash or image_url; Meta rejects video_id without one. Meta creates the ad's post only once an ad uses the creative, a few minutes later.`,
+      description: `${WRITE_WARNING}Create a new ad creative. Three modes: (1) Build from scratch with image/video + text via object_story_spec, (2) Promote an existing Facebook Page post via object_story_id ('Boost Post'), (3) Promote an existing Instagram post via source_instagram_media_id. The creative can then be used when creating ads. Built from scratch, it accepts up to ${MAX_TEXT_OPTIONS} primary texts, headlines and descriptions (primary_texts / headlines / descriptions), like Ads Manager's text options: Meta shows each person the combination likely to perform best. Pass either the single field (message / headline / description) or its list, not both. A video creative built from scratch takes image_hash or image_url as its thumbnail; without either, the video's own thumbnail (the one Meta prefers) is used once Meta has made it. Meta creates the ad's post only once an ad uses the creative, a few minutes later.`,
       inputSchema: {
         account_id: z.string().describe("Ad account ID"),
         name: z.string().min(1).describe("Creative name"),
@@ -618,11 +618,14 @@ export function registerCreativeTools(server: McpServer): void {
           body.asset_feed_spec = JSON.stringify(variants.feed);
           effectiveCta = (variants.feed.call_to_action_types as string[]).join(", ");
         } else {
+          // A video with no thumbnail given takes the one Meta made for it (the preferred one), as Ads Manager does.
+          const thumbnailUrl = videoIdValidated && !image_hash && !image_url ? await videoThumbnail(videoIdValidated) : undefined;
+          if (thumbnailUrl) warnings.push(`No thumbnail was given: the video's own (the one Meta prefers) is used.`);
           const story = buildStorySpec({
             pageId: pageIdValidated,
             instagramUserId: instagramActorIdValidated,
             imageHash: image_hash,
-            imageUrl: image_url,
+            imageUrl: image_url ?? thumbnailUrl,
             videoId: videoIdValidated,
             linkUrl: link_url,
             primaryTexts,
@@ -758,60 +761,51 @@ export function registerCreativeTools(server: McpServer): void {
   server.registerTool(
     "ads_upload_ad_image",
     {
-      description: `${WRITE_WARNING}Upload an image to Meta for use in ad creatives. Provide an image URL — the server will download and upload it to Meta. Returns an image hash for use in ads_create_ad_creative.`,
+      description: `${WRITE_WARNING}Upload images to Meta for use in ad creatives: one image_url, or up to ${MAX_IMAGES_PER_UPLOAD} in image_urls. The server downloads each (up to ${AD_IMAGE_MAX_BYTES / 1024 / 1024} MB, Meta's limit) and uploads it. Returns an image hash per image for ads_create_ad_creative; one that fails does not stop the others.`,
       inputSchema: {
         account_id: z.string().describe("Ad account ID"),
-        image_url: z.string().describe("URL of the image to upload"),
-        name: z.string().optional().describe("Optional name for the image"),
+        image_url: z.string().optional().describe("URL of the image to upload"),
+        image_urls: z.array(z.string()).min(1).max(MAX_IMAGES_PER_UPLOAD).optional().describe(`Up to ${MAX_IMAGES_PER_UPLOAD} image URLs, instead of image_url`),
+        name: z.string().optional().describe("Optional name for the image (with several, each gets it with its number)"),
       },
       annotations: { ...UPLOAD },
     },
-    async ({ account_id, image_url, name }) => {
+    async ({ account_id, image_url, image_urls, name }, extra) => {
       const id = normalizeAccountId(account_id);
-
-      try {
-        const downloaded = await downloadSafePublicImage(image_url);
-        logger.info(
-          { imageHost: downloaded.finalUrl.hostname, bytes: downloaded.buffer.length },
-          "Downloaded image for upload",
-        );
-
-        const formData = new FormData();
-        const imageBytes = new Uint8Array(downloaded.buffer.length);
-        imageBytes.set(downloaded.buffer);
-        formData.set(
-          "filename",
-          new Blob([imageBytes], { type: downloaded.contentType }),
-          adImageFileName(name, downloaded.extension),
-        );
-        if (name) formData.set("name", name);
-
-        const result = await metaApiClient.postMultipart<{ images: Record<string, { hash: string; url: string; name?: string }> }>(
-          `/${id}/adimages`,
-          formData,
-        );
-
-        const imageEntries = Object.values(result.images ?? {});
-        const uploaded = imageEntries[0];
-
-        if (!uploaded) {
-          throw new Error("Image upload failed — no image hash returned.");
+      if ((image_url === undefined) === (image_urls === undefined)) throw new Error("Pass image_url or image_urls, one of them.");
+      if (image_urls) {
+        // One deadline for the whole call, inside an MCP client's budget: an image that would not fit is not started.
+        const deadline = clockSeam.now() + CALL_BUDGET_MS;
+        const lines: string[] = [];
+        let ok = 0;
+        for (const [i, url] of image_urls.entries()) {
+          const left = deadline - clockSeam.now();
+          if (extra?.signal?.aborted || left < IMAGE_MIN_MS) {
+            lines.push(`${i + 1}. Not started: ${extra?.signal?.aborted ? "the call was cancelled" : "the call ran out of time"}. Upload it in another call.`);
+            continue;
+          }
+          try {
+            const uploaded = await uploadOneImage(id, url, name ? `${name} ${i + 1}` : undefined, { deadline, signal: extra?.signal });
+            ok += 1;
+            lines.push(`${i + 1}. Hash: ${uploaded.hash}\n   URL: ${uploaded.url}`);
+          } catch (err) {
+            lines.push(`${i + 1}. Not uploaded: ${err instanceof Error ? err.message : String(err)}`);
+          }
         }
-
         return {
-          content: [
-            {
-              type: "text",
-              text: `Image uploaded successfully!\nHash: ${uploaded.hash}\nURL: ${uploaded.url}\nName: ${uploaded.name ?? name ?? "N/A"}\n\nUse the hash "${uploaded.hash}" when creating a creative with ads_create_ad_creative.`,
-            },
-          ],
+          content: [{ type: "text", text: `${ok} of ${image_urls.length} images uploaded.\n${lines.join("\n")}\n\nUse each hash in ads_create_ad_creative.` }],
+          ...(ok === 0 ? { isError: true } : {}),
         };
-      } catch (err) {
-        if (err instanceof UnsafeUrlError) {
-          throw new Error(`Refusing to download image_url: ${err.message}`);
-        }
-        throw err;
       }
+      const uploaded = await uploadOneImage(id, image_url!, name);
+      return {
+        content: [
+          {
+            type: "text",
+            text: `Image uploaded successfully!\nHash: ${uploaded.hash}\nURL: ${uploaded.url}\nName: ${uploaded.name ?? name ?? "N/A"}\n\nUse the hash "${uploaded.hash}" when creating a creative with ads_create_ad_creative.`,
+          },
+        ],
+      };
     },
   );
 
@@ -958,7 +952,7 @@ export function registerCreativeTools(server: McpServer): void {
   server.registerTool(
     "ads_upload_ad_video",
     {
-      description: `${WRITE_WARNING}Upload a video to Meta for use in ad creatives. Provide either a public video URL (file_url) or an Instagram media ID (source_instagram_media_id) to upload directly from IG. Returns a video_id for use in ads_create_ad_creative. Useful for promoting Instagram Reels.`,
+      description: `${WRITE_WARNING}Upload a video to Meta for use in ad creatives. Provide either a public video URL (file_url) or an Instagram media ID (source_instagram_media_id) to upload directly from IG. Returns a video_id for use in ads_create_ad_creative. Useful for promoting Instagram Reels. By default it then waits up to ${VIDEO_READY_WAIT_MS / 1000} s for Meta to process the video and says whether it is ready, with the thumbnail Meta made for it (ads_create_ad_creative uses it when no thumbnail is given). A video still processing is fine: check it later with ads_get_video_details before creating the ad.`,
       inputSchema: {
         account_id: z.string().describe("Ad account ID"),
         file_url: z.string().optional().describe("Public URL of the video file (MP4). Required unless source_instagram_media_id is provided. Can be an Instagram Reel media_url."),
@@ -966,10 +960,12 @@ export function registerCreativeTools(server: McpServer): void {
         name: z.string().optional().describe("Name of the video in the ad library (for organization). Different from title."),
         title: z.string().optional().describe("Title for the video"),
         description: z.string().optional().describe("Description for the video"),
+        wait_ready: z.boolean().default(true).describe(`Wait up to ${VIDEO_READY_WAIT_MS / 1000} s for Meta to process the video (default true)`),
       },
       annotations: { ...UPLOAD },
     },
-    async ({ account_id, file_url, source_instagram_media_id, name, title, description }) => {
+    async ({ account_id, file_url, source_instagram_media_id, name, title, description, wait_ready }, extra) => {
+      const callStart = clockSeam.now();
       const id = normalizeAccountId(account_id);
 
       const body: Record<string, string | number | boolean> = {};
@@ -999,11 +995,19 @@ export function registerCreativeTools(server: McpServer): void {
         body,
       );
 
+      const ready = wait_ready && /^\d+$/.test(result.id) ? await waitForVideo(result.id, callStart + CALL_BUDGET_MS, extra?.signal) : null;
+      const state = ready
+        ? ready.status === "ready"
+          ? `\nStatus: ready${ready.thumbnailUrl ? `\nThumbnail: ${ready.thumbnailUrl}` : ""}`
+          : ready.status === "error"
+            ? "\nStatus: Meta could not process this video. Check it with ads_get_video_details; upload another file."
+            : `\nStatus: ${ready.status}${ready.progress !== undefined ? ` (${ready.progress}%)` : ""}: not ready yet. Check it with ads_get_video_details before creating the ad.`
+        : "";
       return {
         content: [
           {
             type: "text",
-            text: `Video uploaded successfully!\nID: ${result.id}\nName: ${name ?? "N/A"}\nTitle: ${title ?? "N/A"}\n\nUse this video_id "${result.id}" when creating a creative with ads_create_ad_creative (video_id parameter).`,
+            text: `Video uploaded successfully!\nID: ${result.id}\nName: ${name ?? "N/A"}\nTitle: ${title ?? "N/A"}${state}\n\nUse this video_id "${result.id}" when creating a creative with ads_create_ad_creative (video_id parameter).`,
           },
         ],
       };
@@ -1125,3 +1129,125 @@ export function registerCreativeTools(server: McpServer): void {
 const CREATIVE_ADS_MAX_LIMIT = 100;
 const CREATIVE_ADS_PAGES = 10;
 const CREATIVE_ADS_SCAN = 5000;
+
+// ─── Video processing and thumbnails ─────────────────────────
+
+/** How long an upload waits at most for Meta to finish processing the video. */
+export const VIDEO_READY_WAIT_MS = 60_000;
+/**
+ * What waits and batches may use of a call, counted from its start: the video wait and every image of a batch end by
+ * then, inside a client's 100 s. The single video upload and a single image keep the client's own limits.
+ */
+export const CALL_BUDGET_MS = 80_000;
+const VIDEO_READY_POLL_MS = 5_000;
+/** The longest one status read may take; a read that cannot get at least MIN_READ_MS of the budget is not sent. */
+export const VIDEO_READ_TIMEOUT_MS = 10_000;
+const MIN_READ_MS = 2_000;
+export const clockSeam = { sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)), now: () => Date.now() };
+
+interface VideoState {
+  status?: { video_status?: string; processing_progress?: number };
+  thumbnails?: { data?: Array<{ uri?: string; is_preferred?: boolean }> };
+}
+
+async function readVideoState(videoId: string, timeoutMs?: number): Promise<VideoState> {
+  return metaApiClient.get<VideoState>(`/${videoId}`, { fields: "status,thumbnails{uri,is_preferred}" }, timeoutMs === undefined ? undefined : { timeoutMs });
+}
+
+function preferredThumbnail(state: VideoState): string | undefined {
+  const thumbs = (state.thumbnails?.data ?? []).filter((t) => typeof t.uri === "string" && t.uri.startsWith("https://"));
+  return (thumbs.find((t) => t.is_preferred) ?? thumbs[0])?.uri;
+}
+
+/** The thumbnail Meta made for a video, or an error saying to wait for it. It is a URL Meta will fetch: checked like one the caller gives. */
+async function videoThumbnail(videoId: string): Promise<string> {
+  const uri = preferredThumbnail(await readVideoState(videoId));
+  if (!uri) {
+    throw new Error(`Meta has no thumbnail for video ${videoId} yet: it is still processing. Wait (ads_get_video_details shows its status) or pass image_hash or image_url.`);
+  }
+  try {
+    await assertSafePublicUrl(uri);
+  } catch (err) {
+    if (err instanceof UnsafeUrlError) throw new Error(`The video's own thumbnail is not a public address (${err.message}): pass image_hash or image_url.`);
+    throw err;
+  }
+  return uri;
+}
+
+/**
+ * Waits for an uploaded video to be ready, up to VIDEO_READY_WAIT_MS and never past `deadline` (each read bounded by
+ * what is left, never retried): its status ("ready", "processing", "error" or "unknown") and, when Meta made it, its
+ * preferred thumbnail. A read that fails, a cancelled call or no time left ends the wait with the last status seen.
+ */
+export async function waitForVideo(
+  videoId: string,
+  deadline: number,
+  signal?: AbortSignal,
+): Promise<{ status: string; progress?: number; thumbnailUrl?: string }> {
+  const until = Math.min(clockSeam.now() + VIDEO_READY_WAIT_MS, deadline);
+  let last: { status: string; progress?: number; thumbnailUrl?: string } = { status: "unknown" };
+  for (;;) {
+    const left = until - clockSeam.now();
+    if (signal?.aborted || left < MIN_READ_MS) return last;
+    let state: VideoState;
+    try {
+      state = await readVideoState(videoId, Math.min(VIDEO_READ_TIMEOUT_MS, left));
+    } catch {
+      return last;
+    }
+    last = { status: state.status?.video_status ?? "unknown", progress: state.status?.processing_progress, thumbnailUrl: preferredThumbnail(state) };
+    if (last.status === "ready" || last.status === "error" || clockSeam.now() + VIDEO_READY_POLL_MS + MIN_READ_MS > until) return last;
+    await clockSeam.sleep(VIDEO_READY_POLL_MS);
+  }
+}
+
+// ─── Image upload ─────────────────────────────────────────────
+
+/** Meta's own limit for an ad image. */
+export const AD_IMAGE_MAX_BYTES = 30 * 1024 * 1024;
+export const MAX_IMAGES_PER_UPLOAD = 10;
+/** An image of a batch is started only with this much of the call's budget left. */
+export const IMAGE_MIN_MS = 20_000;
+
+/**
+ * Downloads one public image (its host and every redirect checked) and uploads it to the account's ad images. In a
+ * batch, both fit the call's deadline: the download gets at most half of what is left, the upload the rest, unretried.
+ */
+async function uploadOneImage(
+  accountPath: string,
+  imageUrl: string,
+  name: string | undefined,
+  bound?: { deadline: number; signal?: AbortSignal },
+): Promise<{ hash: string; url: string; name?: string }> {
+  let downloaded: Awaited<ReturnType<typeof downloadSafePublicImage>>;
+  try {
+    downloaded = await downloadSafePublicImage(imageUrl, {
+      maxBytes: AD_IMAGE_MAX_BYTES,
+      ...(bound ? { deadlineMs: Math.max(1, Math.min(20_000, Math.floor((bound.deadline - clockSeam.now()) / 2))), signal: bound.signal } : {}),
+    });
+  } catch (err) {
+    if (err instanceof UnsafeUrlError) throw new Error(`Refusing to download image_url: ${err.message}`);
+    throw err;
+  }
+  logger.info({ imageHost: downloaded.finalUrl.hostname, bytes: downloaded.buffer.length }, "Downloaded image for upload");
+  const formData = new FormData();
+  const imageBytes = new Uint8Array(downloaded.buffer.length);
+  imageBytes.set(downloaded.buffer);
+  formData.set("filename", new Blob([imageBytes], { type: downloaded.contentType }), adImageFileName(name, downloaded.extension));
+  if (name) formData.set("name", name);
+  const left = bound ? bound.deadline - clockSeam.now() : undefined;
+  if (left !== undefined && left < MIN_READ_MS) throw new Error("not uploaded: the call ran out of time. Upload it in another call.");
+  let result: { images: Record<string, { hash: string; url: string; name?: string }> };
+  try {
+    result = await metaApiClient.postMultipart(`/${accountPath}/adimages`, formData, left === undefined ? undefined : { timeoutMs: left });
+  } catch (err) {
+    // Meta names an image by its bytes: uploading the same one again gives the same hash, never a second image.
+    if (left !== undefined && err instanceof Error && /timeout|timed out/i.test(err.message)) {
+      throw new Error("the upload took too long and may have gone through: uploading it again gives the same hash.");
+    }
+    throw err;
+  }
+  const uploaded = Object.values(result.images ?? {})[0];
+  if (!uploaded) throw new Error("Image upload failed — no image hash returned.");
+  return uploaded;
+}
