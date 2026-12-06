@@ -393,6 +393,8 @@ describe("A/B tests and lift studies", () => {
       ["eight ads", { ads: ["4001", "4002", "4003", "4004", "4005", "4006", "4007", "4008"] }, /2 to 7 ads/],
       ["an ad id that is not a Meta id", { ads: ["4001", "act_4002"] }, /4002.*not a Meta id/],
       ["the same ad twice", { ads: ["4001", "4001"] }, /4001.*more than once/],
+      ["an ad id given as a number, which would pass for a second ad", { ads: [4001, "4001", "4002"] }, /4001.*not a Meta id/],
+      ["ads that are not a list", { ads: "4001,4002" }, /2 to 7 ads/],
       ["percentages that do not add up to 100", { cell_percentages: [40, 30, 20] }, /add up to 100.*90/],
       ["fewer percentages than ads", { cell_percentages: [50, 50] }, /one percentage per ad/],
       ["a percentage that is not a whole number", { cell_percentages: [33.5, 33.5, 33] }, /whole numbers/],
@@ -426,6 +428,9 @@ describe("A/B tests and lift studies", () => {
       ["a daily test budget above the ad set's own", Object.fromEntries(["4001", "4002", "4003"].map((id) => [`GET /${id}`, () => adNode(id, {
         campaign: { id: "2001" }, adset: { id: "3001", daily_budget: "1000", lifetime_budget: "0", bid_strategy: "LOWEST_COST_WITHOUT_CAP" },
       })])), /above ad set 3001's daily budget.*5024016/],
+      ["no budget Meta gives on the campaign or the ad set", Object.fromEntries(["4001", "4002", "4003"].map((id) => [`GET /${id}`, () => adNode(id, {
+        campaign: { id: "2001", daily_budget: "0" }, adset: { id: "3001", bid_strategy: "LOWEST_COST_WITHOUT_CAP" },
+      })])), /could not confirm.*budget of ad set 3001/],
     ])("refuses %s without writing", async (_label, override, message) => {
       stubMeta(routes(override as Record<string, Route>));
       await expect(call("ads_experiment_creative_create_test", args)).rejects.toThrow(message);
@@ -458,9 +463,11 @@ describe("A/B tests and lift studies", () => {
       expect(posts()).toEqual([]);
     });
 
-    it("says the test may exist, and how a second try finds it, when Meta's answer is lost, without sending it again", async () => {
+    it("says the test may exist and not to create it again when Meta's answer is lost, without sending it again", async () => {
       stubMeta(routes({ "POST /7001/ad_studies": () => new TypeError("fetch failed") }));
-      await expect(call("ads_experiment_creative_create_test", args)).rejects.toThrow(/may or may not exist.*refuses a second test with the same ads.*1840001/);
+      const error = await call("ads_experiment_creative_create_test", args).catch((e: Error) => e.message);
+      expect(error).toMatch(/may or may not exist.*Do not create it again/);
+      expect(error).not.toMatch(/creating it again either creates/);
       expect(posts()).toEqual(["POST /7001/ad_studies"]);
     });
 
@@ -588,6 +595,8 @@ describe("A/B tests and lift studies", () => {
         ["cells on a creative test", { ...creative, cells: [{ name: "A", treatment_percentage: 50, ad_sets: ["3001"] }] }, /creative test takes ads, not cells/],
         ["ads on an A/B test", { ...creative, type: "SPLIT_TEST", cells: [{ name: "A", treatment_percentage: 50, ad_sets: ["3001"] }, { name: "B", treatment_percentage: 50, ad_sets: ["3002"] }] }, /ads.*creative test/],
         ["an A/B test without cells", { account_id: "123", type: "SPLIT_TEST" }, /needs cells/],
+        ["ads that are not a list", { ...creative, ads: "4001,4002" }, /2 to 7 ads/],
+        ["an ad id given as a number", { ...creative, ads: [4001, "4001", "4002"] }, /4001.*not a Meta id/],
       ])("reports %s", async (_label, input, message) => {
         stubMeta({ ...routes(), ...creativeRoutes() });
         const text = await call("ads_experiment_check_eligibility", input);

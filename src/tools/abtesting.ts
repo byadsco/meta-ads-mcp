@@ -142,14 +142,16 @@ interface CreativeTestPlan {
 }
 
 /** A creative test's cells (one ad each) and test budget as Meta takes them, and every problem with them. Never throws. */
-function planCreativeTest({ ads, cell_percentages, daily_budget, lifetime_budget_percentage }: CreativeTestArgs): CreativeTestPlan {
+function planCreativeTest({ ads: givenAds, cell_percentages, daily_budget, lifetime_budget_percentage }: CreativeTestArgs): CreativeTestPlan {
   const problems: string[] = [];
+  // The handler can be reached without the schema, so the shapes are checked here too.
+  const ads = Array.isArray(givenAds) ? givenAds : [];
   if (ads.length < MIN_TEST_ADS || ads.length > MAX_TEST_ADS) {
     problems.push(`A creative test compares ${MIN_TEST_ADS} to ${MAX_TEST_ADS} ads, one per cell; ${ads.length} were given.`);
   }
   const seen = new Set<string>();
   for (const id of ads) {
-    if (!/^\d{1,30}$/.test(id)) problems.push(`ad ${JSON.stringify(id).slice(0, 40)} is not a Meta id.`);
+    if (typeof id !== "string" || !/^\d{1,30}$/.test(id)) problems.push(`ad ${String(JSON.stringify(id)).slice(0, 40)} is not a Meta id.`);
     else if (seen.has(id)) problems.push(`ad ${id} is given more than once; each cell holds a different ad.`);
     seen.add(id);
   }
@@ -158,7 +160,7 @@ function planCreativeTest({ ads, cell_percentages, daily_budget, lifetime_budget
   if (cell_percentages === undefined) {
     split = ads.map((_, i) => Math.floor(100 / ads.length) + (i < 100 % ads.length ? 1 : 0));
   } else {
-    split = cell_percentages;
+    split = Array.isArray(cell_percentages) ? cell_percentages : [];
     if (split.length !== ads.length) problems.push(`Give one percentage per ad: ${ads.length} ads, ${split.length} percentages.`);
     if (split.some((p) => !Number.isInteger(p))) problems.push("cell_percentages must be whole numbers.");
     if (split.some((p) => p < 1)) problems.push("Each cell's percentage must be at least 1.");
@@ -356,6 +358,7 @@ async function checkTestAds(account: string, ads: string[], config?: CreativeTes
     : { kind: "ad set" as const, node: adset };
   const where = `${holder.kind} ${holder.node.id}`;
 
+  if (!hasBudget(holder.node.daily_budget) && !hasBudget(holder.node.lifetime_budget)) unconfirmed.push(`Meta did not give the budget of ${where}`);
   if (!holder.node.bid_strategy) unconfirmed.push(`Meta did not give the bid strategy of ${where}`);
   else if (holder.node.bid_strategy !== HIGHEST_VOLUME) {
     problems.push(`A creative test needs Highest volume bidding (${HIGHEST_VOLUME}) where the budget is; ${where} uses ${singleLine(holder.node.bid_strategy, 40)}. Meta refuses that (subcode 5024022).`);
@@ -602,8 +605,8 @@ export function registerABTestingTools(server: McpServer): void {
       const created = await postStudy(
         owner,
         body,
-        "Meta lists creative tests nowhere, but it refuses a second test with the same ads and names the existing one (subcode 1840001), " +
-          "so creating it again either creates it or names the test that was made.",
+        "Do not create it again: Meta lists creative tests nowhere through the API, and a second try would make a new test if the first " +
+          "was made and then canceled. Tell the person, and let them check the account's tests in Ads Manager first.",
       );
 
       const lines = [
@@ -756,7 +759,7 @@ export function registerABTestingTools(server: McpServer): void {
       }
 
       if (type === CREATIVE_TEST) {
-        const ids = [...new Set((ads ?? []).filter((id) => /^\d{1,30}$/.test(id)))];
+        const ids = [...new Set((Array.isArray(ads) ? ads : []).filter((id) => typeof id === "string" && /^\d{1,30}$/.test(id)))];
         if (ids.length && ids.length <= MAX_TEST_ADS) {
           const checked = await checkTestAds(account, ids, creativePlan?.config);
           problems.push(...checked.problems);
