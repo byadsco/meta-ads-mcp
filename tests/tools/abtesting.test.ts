@@ -517,13 +517,67 @@ describe("A/B tests and lift studies", () => {
       newest: async () => { if (method === "newest") throw new Error("unavailable"); return []; },
       remove: async () => {},
     });
+    // Firestore's SDK can retry for minutes; the record must never hold back Meta's answer.
+    const never = () => new Promise<never>(() => {});
+    const hanging = (method: "record" | "newest" | "remove") => ({
+      record: method === "record" ? never : async () => {},
+      newest: method === "newest" ? never : async () => [],
+      remove: method === "remove" ? never : async () => {},
+    });
+    const withinSeconds = async <T,>(work: Promise<T>, seconds: number): Promise<T> => {
+      let settled = false;
+      work.then(() => { settled = true; }, () => { settled = true; });
+      for (let s = 0; s < seconds && !settled; s++) await vi.advanceTimersByTimeAsync(1000);
+      if (!settled) throw new Error(`still waiting after ${seconds} s`);
+      return work;
+    };
 
     beforeEach(() => {
       repo = new InMemoryCreativeTestRepo();
       configureCreativeTestRepoForTests(repo);
     });
 
-    afterEach(() => vi.unstubAllEnvs());
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      vi.useRealTimers();
+    });
+
+    describe("when the record does not answer", () => {
+      beforeEach(() => vi.useFakeTimers());
+
+      it("still answers with the new test's ID, after one POST", async () => {
+        configureCreativeTestRepoForTests(hanging("record"));
+        stubMeta(createRoutes);
+
+        const text = await withinSeconds(call("ads_experiment_creative_create_test", createArgs), 10);
+
+        expect(text).toContain("Creative test 9001 created");
+        expect(text).toMatch(/Keep its ID: it could not be recorded/);
+        expect(fetchCallSummary().filter((c) => c.startsWith("POST"))).toEqual(["POST /7001/ad_studies"]);
+      });
+
+      it("still lists the other studies", async () => {
+        configureCreativeTestRepoForTests(hanging("newest"));
+        stubMeta({ ...emptyAccount, "GET /act_123/ad_studies": () => ({ data: [study("9003")] }) });
+
+        const text = await withinSeconds(list(), 10);
+
+        expect(fenced(text)).toContain("study_id 9003");
+        expect(text).toMatch(/creative tests recorded by this server could not be read/);
+      });
+
+      it("still confirms a cancel Meta made", async () => {
+        configureCreativeTestRepoForTests(hanging("remove"));
+        stubMeta({
+          "GET /9101": () => creative("9101", { start_time: metaTime(now() + 7 * DAY), end_time: metaTime(now() + 14 * DAY) }),
+          "DELETE /9101": () => ({ success: true }),
+        });
+
+        const text = await withinSeconds(call("ads_experiment_abtest_update_test", { study_id: "9101", action: "cancel" }), 10);
+
+        expect(text).toMatch(/canceled before it started/);
+      });
+    });
 
     it("records a test it creates for the signed-in user, so the account's listing finds it", async () => {
       stubMeta({ ...createRoutes, ...emptyAccount, "GET /9001": () => creative("9001") });

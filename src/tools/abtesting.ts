@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { accountCurrency } from "../meta/account-currency.js";
-import { metaApiClient } from "../meta/client.js";
+import { metaApiClient, settleBy } from "../meta/client.js";
 import { amountLine, MINOR_UNIT_NOTE } from "../meta/currency.js";
 import { wasRefused } from "../meta/errors.js";
 import { readList, scrubbed } from "../meta/read-list.js";
@@ -62,6 +62,10 @@ const MAX_RESULT_READS = 10;
 const MAX_RECORDED_READS = 25;
 // The user's newest records looked at per listing, across accounts: a bounded Firestore read.
 const MAX_RECORDED_SCAN = 200;
+// Firestore's SDK retries for minutes; the record is a convenience and never holds back an answer from Meta.
+const REGISTRY_DEADLINE_MS = 5_000;
+const inTime = <T,>(work: Promise<T>) =>
+  settleBy(work, Date.now() + REGISTRY_DEADLINE_MS, () => new Error(`the record did not answer within ${REGISTRY_DEADLINE_MS / 1000} s`));
 
 const STUDY_TYPES = ["SPLIT_TEST", "LIFT"] as const;
 const LISTED_TYPES = [
@@ -412,7 +416,7 @@ async function recordCreativeTest(entry: CreativeTestEntry): Promise<string> {
   const tenant = creativeTestTenant();
   if (!tenant) return "Keep its ID: this connection has no signed-in user, so the test is not recorded and ads_get_ad_studies will not list it.";
   try {
-    await getCreativeTestRepo().record(tenant, entry);
+    await inTime(getCreativeTestRepo().record(tenant, entry));
     return "ads_get_ad_studies lists it for this signed-in user (Meta lists creative tests nowhere, so the server keeps its ID).";
   } catch (err) {
     logger.warn({ event: "creative_test_record_failed", err: why(err) }, "Could not record a creative test");
@@ -424,7 +428,7 @@ async function forgetCreativeTest(studyId: string): Promise<void> {
   const tenant = creativeTestTenant();
   if (!tenant) return;
   try {
-    await getCreativeTestRepo().remove(tenant, studyId);
+    await inTime(getCreativeTestRepo().remove(tenant, studyId));
   } catch (err) {
     logger.warn({ event: "creative_test_forget_failed", err: why(err) }, "Could not forget a canceled creative test");
   }
@@ -436,7 +440,7 @@ async function readRecordedTests(account: string, entity: string | undefined): P
   if (!tenant) return { studies: [], notes: ["Creative tests are not listed for this connection: it has no signed-in user, and Meta lists them nowhere."] };
   let entries: CreativeTestEntry[];
   try {
-    entries = await getCreativeTestRepo().newest(tenant, MAX_RECORDED_SCAN + 1);
+    entries = await inTime(getCreativeTestRepo().newest(tenant, MAX_RECORDED_SCAN + 1));
   } catch (err) {
     logger.warn({ event: "creative_test_list_failed", err: why(err) }, "Could not read the recorded creative tests");
     return { studies: [], notes: ["The creative tests recorded by this server could not be read, so they are missing here."] };

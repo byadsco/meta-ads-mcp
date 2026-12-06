@@ -65,7 +65,7 @@ function withheld(error: MetaApiError): MetaApiError {
 }
 
 // Rejects with `late()` once `until` passes, unless `work` settles first.
-async function settleBy<T>(work: Promise<T>, until: number, late: () => Error): Promise<T> {
+export async function settleBy<T>(work: Promise<T>, until: number, late: () => Error): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(late()), Math.max(0, until - Date.now()));
