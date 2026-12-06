@@ -3,6 +3,8 @@ import { registerABTestingTools } from "../../src/tools/abtesting.js";
 import { metaApiClient } from "../../src/meta/client.js";
 import { resetAccountCurrencyCacheForTests } from "../../src/meta/account-currency.js";
 import { cleanupTestToken, createMockMcpServer, fetchCallSummary, mockFetchResponse, setupTestToken } from "../setup.js";
+import { InMemoryCreativeTestRepo, configureCreativeTestRepoForTests } from "../../src/store/creative-test-repo.js";
+import { requestContext } from "../../src/auth/token-store.js";
 
 type TextResult = { content: Array<{ type: string; text: string }> };
 type Route = (url: URL, init?: RequestInit) => unknown;
@@ -48,6 +50,7 @@ describe("A/B tests and lift studies", () => {
     setupTestToken();
     metaApiClient.resetForTests();
     resetAccountCurrencyCacheForTests();
+    configureCreativeTestRepoForTests(new InMemoryCreativeTestRepo());
   });
 
   afterEach(() => {
@@ -358,7 +361,7 @@ describe("A/B tests and lift studies", () => {
       expect(body.has("objectives")).toBe(false);
       expect(text).toContain("9001");
       expect(text).toMatch(/high performers/i);
-      expect(text).toMatch(/Keep its ID.*lists creative tests nowhere/);
+      expect(text).toMatch(/ads_get_ad_studies lists it/);
       expect(fetchCallSummary().filter((c) => c.includes("ad_studies") && c.startsWith("GET"))).toEqual([]);
     });
 
@@ -482,6 +485,257 @@ describe("A/B tests and lift studies", () => {
       const text = await call("ads_experiment_creative_create_test", { ...args, daily_budget: 2500 });
       expect(text).toContain("Test budget a day: USD 25.00");
       expect(text).toMatch(/25% of the campaign's daily budget.*Meta suggests at most 20%/);
+    });
+  });
+
+  describe("creative tests recorded by this server", () => {
+    // Meta lists creative tests nowhere (measured), so the server keeps the
+    // IDs of the ones it creates, per signed-in user, and reads each back.
+    const tenant = "_local";
+    let repo: InMemoryCreativeTestRepo;
+    const recorded = (studyId: string) => ({ studyId, accountId: "act_123", campaignId: "2001", adSetId: "3001", createdAt: now() });
+    const creative = (id: string, over: Record<string, unknown> = {}) => study(id, { type: "SPLIT_TEST_V2", ...over });
+    const emptyAccount: Record<string, Route> = {
+      "GET /act_123/campaigns": () => ({ data: [] }),
+      "GET /act_123/adsets": () => ({ data: [] }),
+      "GET /act_123/ad_studies": () => ({ data: [] }),
+    };
+    const highestVolume = { id: "2001", daily_budget: "10000", bid_strategy: "LOWEST_COST_WITHOUT_CAP" };
+    const createRoutes: Record<string, Route> = {
+      "GET /act_123": () => ({ business: { id: "7001" } }),
+      "GET /4001": () => ({ id: "4001", account_id: "123", adset: { id: "3001" }, campaign: highestVolume }),
+      "GET /4002": () => ({ id: "4002", account_id: "123", adset: { id: "3001" }, campaign: highestVolume }),
+      "POST /7001/ad_studies": () => ({ id: "9001" }),
+    };
+    const createArgs = {
+      account_id: "123", name: "Hook test", ads: ["4001", "4002"], daily_budget: 2000,
+      start_time: isoDay(now() + 7 * DAY), end_time: isoDay(now() + 14 * DAY),
+    };
+    const list = (args: Record<string, unknown> = {}) => call("ads_get_ad_studies", { account_id: "123", limit: 25, ...args });
+    const failing = (method: "record" | "newest") => ({
+      record: async () => { if (method === "record") throw new Error("unavailable"); },
+      newest: async () => { if (method === "newest") throw new Error("unavailable"); return []; },
+      remove: async () => {},
+    });
+    // Firestore's SDK can retry for minutes; the record must never hold back Meta's answer.
+    const never = () => new Promise<never>(() => {});
+    const hanging = (method: "record" | "newest" | "remove") => ({
+      record: method === "record" ? never : async () => {},
+      newest: method === "newest" ? never : async () => [],
+      remove: method === "remove" ? never : async () => {},
+    });
+    const withinSeconds = async <T,>(work: Promise<T>, seconds: number): Promise<T> => {
+      let settled = false;
+      work.then(() => { settled = true; }, () => { settled = true; });
+      for (let s = 0; s < seconds && !settled; s++) await vi.advanceTimersByTimeAsync(1000);
+      if (!settled) throw new Error(`still waiting after ${seconds} s`);
+      return work;
+    };
+
+    beforeEach(() => {
+      repo = new InMemoryCreativeTestRepo();
+      configureCreativeTestRepoForTests(repo);
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      vi.useRealTimers();
+    });
+
+    describe("when the record does not answer", () => {
+      beforeEach(() => vi.useFakeTimers());
+
+      it("still answers with the new test's ID, after one POST", async () => {
+        configureCreativeTestRepoForTests(hanging("record"));
+        stubMeta(createRoutes);
+
+        const text = await withinSeconds(call("ads_experiment_creative_create_test", createArgs), 10);
+
+        expect(text).toContain("Creative test 9001 created");
+        expect(text).toMatch(/Keep its ID: it could not be recorded/);
+        expect(fetchCallSummary().filter((c) => c.startsWith("POST"))).toEqual(["POST /7001/ad_studies"]);
+      });
+
+      it("still lists the other studies", async () => {
+        configureCreativeTestRepoForTests(hanging("newest"));
+        stubMeta({ ...emptyAccount, "GET /act_123/ad_studies": () => ({ data: [study("9003")] }) });
+
+        const text = await withinSeconds(list(), 10);
+
+        expect(fenced(text)).toContain("study_id 9003");
+        expect(text).toMatch(/creative tests recorded by this server could not be read/);
+      });
+
+      it("still confirms a cancel Meta made", async () => {
+        configureCreativeTestRepoForTests(hanging("remove"));
+        stubMeta({
+          "GET /9101": () => creative("9101", { start_time: metaTime(now() + 7 * DAY), end_time: metaTime(now() + 14 * DAY) }),
+          "DELETE /9101": () => ({ success: true }),
+        });
+
+        const text = await withinSeconds(call("ads_experiment_abtest_update_test", { study_id: "9101", action: "cancel" }), 10);
+
+        expect(text).toMatch(/canceled before it started/);
+      });
+    });
+
+    it("records a test it creates for the signed-in user, so the account's listing finds it", async () => {
+      stubMeta({ ...createRoutes, ...emptyAccount, "GET /9001": () => creative("9001") });
+
+      const created = await call("ads_experiment_creative_create_test", createArgs);
+
+      expect(created).toMatch(/ads_get_ad_studies lists it/);
+      expect(await repo.newest(tenant, 100)).toEqual([
+        expect.objectContaining({ studyId: "9001", accountId: "act_123", campaignId: "2001", adSetId: "3001" }),
+      ]);
+      const listed = await list();
+      expect(listed).toContain("1 study on act_123");
+      expect(fenced(listed)).toContain("study_id 9001 — SPLIT_TEST_V2");
+    });
+
+    it("lists a recorded test under its campaign or ad set, and not under another", async () => {
+      await repo.record(tenant, recorded("9101"));
+      stubMeta({
+        "GET /2001/ad_studies": () => ({ data: [] }),
+        "GET /3001/ad_studies": () => ({ data: [] }),
+        "GET /2999/ad_studies": () => ({ data: [] }),
+        "GET /9101": () => creative("9101"),
+      });
+
+      expect(fenced(await list({ entity_id: "2001" }))).toContain("study_id 9101");
+      expect(fenced(await list({ entity_id: "3001" }))).toContain("study_id 9101");
+      vi.mocked(fetch).mockClear();
+      expect(await list({ entity_id: "2999" })).toContain("0 studies on 2999");
+      expect(fetchCallSummary()).not.toContain("GET /9101");
+    });
+
+    it("does not read recorded creative tests when another type is asked for", async () => {
+      await repo.record(tenant, recorded("9101"));
+      stubMeta({ ...emptyAccount, "GET /9101": () => creative("9101") });
+
+      await list({ type: "SPLIT_TEST" });
+
+      expect(fetchCallSummary()).not.toContain("GET /9101");
+    });
+
+    it("never lists a test another user recorded", async () => {
+      await repo.record("user-2", recorded("9101"));
+      stubMeta({ ...emptyAccount, "GET /9101": () => creative("9101") });
+
+      const text = await requestContext.run({ accessToken: "test-access-token", fbUserId: "user-1" }, () => list());
+
+      expect(text).toContain("0 studies on act_123");
+      expect(fetchCallSummary()).not.toContain("GET /9101");
+    });
+
+    it("says how many recorded tests could not be read, lists the rest, and keeps them recorded", async () => {
+      await repo.record(tenant, recorded("9101"));
+      await repo.record(tenant, recorded("9102"));
+      stubMeta({ ...emptyAccount, "GET /9101": () => creative("9101") });
+
+      const text = await list();
+
+      expect(fenced(text)).toContain("study_id 9101");
+      expect(text).toMatch(/1 creative test recorded by this server could not be read/);
+      expect((await repo.newest(tenant, 100)).map((e) => e.studyId).sort()).toEqual(["9101", "9102"]);
+    });
+
+    it("still lists the other studies when its record cannot be read", async () => {
+      configureCreativeTestRepoForTests(failing("newest"));
+      stubMeta({ ...emptyAccount, "GET /act_123/ad_studies": () => ({ data: [study("9003")] }) });
+
+      const text = await list();
+
+      expect(fenced(text)).toContain("study_id 9003");
+      expect(text).toMatch(/creative tests recorded by this server could not be read/);
+    });
+
+    it("still answers with the new test's ID when it cannot record it", async () => {
+      configureCreativeTestRepoForTests(failing("record"));
+      stubMeta(createRoutes);
+
+      const text = await call("ads_experiment_creative_create_test", createArgs);
+
+      expect(text).toContain("Creative test 9001 created");
+      expect(text).toMatch(/Keep its ID: it could not be recorded/);
+      expect(fetchCallSummary().filter((c) => c.startsWith("POST"))).toEqual(["POST /7001/ad_studies"]);
+    });
+
+    it("creates without recording on a connection with no signed-in user, and says so", async () => {
+      vi.stubEnv("META_APP_ID", "1");
+      vi.stubEnv("META_APP_SECRET", "app-secret-fixture");
+      stubMeta({ ...createRoutes, ...emptyAccount });
+
+      const created = await call("ads_experiment_creative_create_test", createArgs);
+
+      expect(created).toMatch(/Keep its ID: this connection has no signed-in user/);
+      expect(await list()).toMatch(/Creative tests are not listed for this connection/);
+    });
+
+    it("forgets a test it cancels", async () => {
+      await repo.record(tenant, recorded("9101"));
+      stubMeta({
+        "GET /9101": () => creative("9101", { start_time: metaTime(now() + 7 * DAY), end_time: metaTime(now() + 14 * DAY) }),
+        "DELETE /9101": () => ({ success: true }),
+      });
+
+      await call("ads_experiment_abtest_update_test", { study_id: "9101", action: "cancel" });
+
+      expect(await repo.newest(tenant, 100)).toEqual([]);
+    });
+
+    it("keeps each signed-in user's tests apart when they create, list and cancel on the same account", async () => {
+      await repo.record(tenant, recorded("9900"));
+      let next = 9200;
+      stubMeta({
+        ...createRoutes,
+        ...emptyAccount,
+        "POST /7001/ad_studies": () => ({ id: String(++next) }),
+        "GET /9201": () => creative("9201", { start_time: metaTime(now() + 7 * DAY), end_time: metaTime(now() + 14 * DAY) }),
+        "GET /9202": () => creative("9202"),
+        "GET /9900": () => creative("9900"),
+        "DELETE /9201": () => ({ success: true }),
+      });
+      const as = <T,>(fbUserId: string, work: () => Promise<T>) => requestContext.run({ accessToken: "test-access-token", fbUserId }, work);
+      const ids = async (who: string) => (await repo.newest(who, 100)).map((e) => e.studyId);
+
+      await as("user-1", () => call("ads_experiment_creative_create_test", createArgs));
+      await as("user-2", () => call("ads_experiment_creative_create_test", createArgs));
+
+      expect(await ids("user-1")).toEqual(["9201"]);
+      expect(await ids("user-2")).toEqual(["9202"]);
+      const seenBy1 = fenced(await as("user-1", () => list()));
+      expect(seenBy1).toContain("study_id 9201");
+      expect(seenBy1).not.toContain("study_id 9202");
+      expect(seenBy1).not.toContain("study_id 9900");
+      const seenBy2 = fenced(await as("user-2", () => list()));
+      expect(seenBy2).toContain("study_id 9202");
+      expect(seenBy2).not.toContain("study_id 9201");
+
+      await as("user-1", () => call("ads_experiment_abtest_update_test", { study_id: "9201", action: "cancel" }));
+
+      expect(await ids("user-1")).toEqual([]);
+      expect(await ids("user-2")).toEqual(["9202"]);
+      expect(await ids(tenant)).toEqual(["9900"]);
+    });
+
+    it("looks at no more than the user's newest 200 records, and says so when there are more", async () => {
+      let asked = 0;
+      configureCreativeTestRepoForTests({
+        record: async () => {},
+        remove: async () => {},
+        newest: async (_tenant: string, max: number) => {
+          asked = max;
+          return Array.from({ length: max }, (_, i) => ({ ...recorded(String(9300 + i)), accountId: "act_999" }));
+        },
+      });
+      stubMeta(emptyAccount);
+
+      const text = await list();
+
+      expect(asked).toBe(201);
+      expect(text).toMatch(/Only the newest 200 creative tests recorded for this user were looked at/);
+      expect(fetchCallSummary().filter((c) => /^GET \/93\d\d$/.test(c))).toEqual([]);
     });
   });
 

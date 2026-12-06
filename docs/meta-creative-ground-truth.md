@@ -295,7 +295,7 @@ Measured with paused campaigns, ad sets and ads, and tests scheduled a week ahea
   - The study reads with the usual fields. `creative_test_config` cannot be read (#100).
   - A cell gives `id`, `name` and `treatment_percentage`, but not its ads: `cells{ads{id}}` returns cells without them, and `/{cell_id}?fields=ads` is "nonexisting field".
   - Meta adds an objective itself (`cost_per_result`, `NONSALES`, primary). Its `results` answer code 2000000, "Your A/B test results are unavailable because your test didn't run for at least 3 days", until then.
-- **Listing.** A creative test is listed nowhere: not by `/{business_id}/ad_studies`, `/me/ad_studies` or `/act_{id}/ad_studies`, nor by the `ad_studies` edge of its ad set or campaign (directly or nested under the account's), and an ad has no `ad_studies` field or edge.
+- **Listing.** A creative test is listed nowhere: not by `/{business_id}/ad_studies`, `/me/ad_studies` or `/act_{id}/ad_studies`, nor by the `ad_studies` edge of its ad set or campaign (directly or nested under the account's), and an ad has no `ad_studies` field or edge. Filtering those lists by `type`, `study_type` or `filtering` finds nothing either, and the Graph API metadata (`metadata=1`) is not served. So the server records each creative test it creates (`users/{fbUserId}/creative_tests/{studyId}` in Firestore, IDs only) and `ads_get_ad_studies` reads those back by ID; tests made in Ads Manager are found only by their ID.
 - **Changing.**
   - A later `end_time` alone answers subcode 1840009; with `observation_end_time` moved to it, it succeeds.
   - Before the start, a 60/40 split and a new `creative_test_config` were accepted.

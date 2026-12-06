@@ -169,7 +169,7 @@ A ⚠️ marks a tool that changes live data, spends money or touches stored cre
 
 ## A/B testing
 
-- `ads_get_ad_studies` — List the account's A/B tests and lift studies, or one campaign's or ad set's, with their state. Creative tests are listed nowhere by Meta: keep their IDs.
+- `ads_get_ad_studies` — List the account's A/B tests and lift studies, or one campaign's or ad set's, with their state. Meta lists creative tests nowhere, so the ones the signed-in user created through the server come from its own record; others only by ID.
 - `ads_experiment_check_eligibility` — Check a planned A/B test, lift study or creative test before creating it: Business Manager, cells or ads, ownership, bid strategy, test budget, overlapping A/B tests and lift studies, times. Meta has no dry run.
 - `ads_create_ad_study` ⚠️ — Create an A/B test between two or more cells, or a lift study with a control group, on the account's Business Manager.
 - `ads_experiment_creative_create_test` ⚠️ — Create a creative test: 2 to 7 ads of one ad set (Highest volume bidding), one per cell, with a test budget taken from the campaign's or ad set's.

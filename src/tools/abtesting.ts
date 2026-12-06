@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { accountCurrency } from "../meta/account-currency.js";
-import { metaApiClient } from "../meta/client.js";
+import { metaApiClient, settleBy } from "../meta/client.js";
 import { amountLine, MINOR_UNIT_NOTE } from "../meta/currency.js";
 import { wasRefused } from "../meta/errors.js";
 import { readList, scrubbed } from "../meta/read-list.js";
@@ -11,6 +11,9 @@ import { normalizeAccountId, validateNumericId } from "../utils/format.js";
 import { ADVERTISER_CONTENT_CLOSE, ADVERTISER_CONTENT_OPEN, singleLine } from "../utils/single-line.js";
 import { metaTimeSeconds, unixSeconds } from "../utils/time.js";
 import { READ, CREATE, DELETE, WRITE_WARNING } from "./_register.js";
+import { resolveTenantId } from "../auth/tenant.js";
+import { getCreativeTestRepo, type CreativeTestEntry } from "../store/creative-test-repo.js";
+import { logger } from "../utils/logger.js";
 
 // Measured on v26.0 against a test account:
 // - studies are created on a Business Manager (POST /{business_id}/ad_studies);
@@ -31,7 +34,8 @@ import { READ, CREATE, DELETE, WRITE_WARNING } from "./_register.js";
 //   lifetime_budget_percentage of a lifetime budget (5024025 for the other);
 // - an ad already in a test is refused (1840001, naming the test); an ad set
 //   already in an A/B test is not;
-// - listed nowhere: not by the business, /me or account edges, nor by the ad
+// - listed nowhere (the server records the ones it creates, see
+//   readRecordedTests): not by the business, /me or account edges, nor by the ad
 //   set's or campaign's ad_studies; cells do not give their ads, and
 //   creative_test_config cannot be read;
 // - Meta adds a primary objective itself; its results answer code 2000000
@@ -55,6 +59,13 @@ const MAX_TEST_ADS = 7;
 const SUGGESTED_TEST_SHARE = 20;
 // The create tool takes at most 10 objectives.
 const MAX_RESULT_READS = 10;
+const MAX_RECORDED_READS = 25;
+// The user's newest records looked at per listing, across accounts: a bounded Firestore read.
+const MAX_RECORDED_SCAN = 200;
+// Firestore's SDK retries for minutes; the record is a convenience and never holds back an answer from Meta.
+const REGISTRY_DEADLINE_MS = 5_000;
+const inTime = <T,>(work: Promise<T>) =>
+  settleBy(work, Date.now() + REGISTRY_DEADLINE_MS, () => new Error(`the record did not answer within ${REGISTRY_DEADLINE_MS / 1000} s`));
 
 const STUDY_TYPES = ["SPLIT_TEST", "LIFT"] as const;
 const LISTED_TYPES = [
@@ -305,6 +316,7 @@ const hasBudget = (amount: string | undefined) => Number(amount) > 0;
 
 interface CheckedTestAds {
   campaign?: BudgetNode;
+  adset?: BudgetNode;
   // The campaign when it holds the budget, otherwise the ad set.
   holder?: { kind: Kind; node: BudgetNode };
   problems: string[];
@@ -364,7 +376,7 @@ async function checkTestAds(account: string, ads: string[], config?: CreativeTes
     problems.push(`A creative test needs Highest volume bidding (${HIGHEST_VOLUME}) where the budget is; ${where} uses ${singleLine(holder.node.bid_strategy, 40)}. Meta refuses that (subcode 5024022).`);
   }
   if (config) budgetFits(where, holder.node, config, problems);
-  return { campaign, holder, problems, unconfirmed };
+  return { campaign, adset, holder, problems, unconfirmed };
 }
 
 /** The test budget takes from the holder's own kind of budget, and a daily one fits inside it (measured). */
@@ -390,6 +402,73 @@ async function postStudy(owner: string, body: Record<string, string | number>, l
   }
 }
 
+/** The signed-in user whose creative tests are recorded; none on an API-key connection to a multi-tenant server. */
+function creativeTestTenant(): string | undefined {
+  try {
+    return resolveTenantId({ feature: "creative test" });
+  } catch {
+    return undefined;
+  }
+}
+
+/** Never throws: the test exists by now, and its ID must reach the person whatever happens here. */
+async function recordCreativeTest(entry: CreativeTestEntry): Promise<string> {
+  const tenant = creativeTestTenant();
+  if (!tenant) return "Keep its ID: this connection has no signed-in user, so the test is not recorded and ads_get_ad_studies will not list it.";
+  try {
+    await inTime(getCreativeTestRepo().record(tenant, entry));
+    return "ads_get_ad_studies lists it for this signed-in user (Meta lists creative tests nowhere, so the server keeps its ID).";
+  } catch (err) {
+    logger.warn({ event: "creative_test_record_failed", err: why(err) }, "Could not record a creative test");
+    return "Keep its ID: it could not be recorded, so ads_get_ad_studies will not list it.";
+  }
+}
+
+async function forgetCreativeTest(studyId: string): Promise<void> {
+  const tenant = creativeTestTenant();
+  if (!tenant) return;
+  try {
+    await inTime(getCreativeTestRepo().remove(tenant, studyId));
+  } catch (err) {
+    logger.warn({ event: "creative_test_forget_failed", err: why(err) }, "Could not forget a canceled creative test");
+  }
+}
+
+/** The creative tests this server recorded for the caller on the account (or one of its campaigns or ad sets), read back from Meta. */
+async function readRecordedTests(account: string, entity: string | undefined): Promise<{ studies: AdStudy[]; notes: string[] }> {
+  const tenant = creativeTestTenant();
+  if (!tenant) return { studies: [], notes: ["Creative tests are not listed for this connection: it has no signed-in user, and Meta lists them nowhere."] };
+  let entries: CreativeTestEntry[];
+  try {
+    entries = await inTime(getCreativeTestRepo().newest(tenant, MAX_RECORDED_SCAN + 1));
+  } catch (err) {
+    logger.warn({ event: "creative_test_list_failed", err: why(err) }, "Could not read the recorded creative tests");
+    return { studies: [], notes: ["The creative tests recorded by this server could not be read, so they are missing here."] };
+  }
+  const wanted = entries
+    .slice(0, MAX_RECORDED_SCAN)
+    .filter((e) => e.accountId === account && (entity === undefined || e.campaignId === entity || e.adSetId === entity));
+  const studies: AdStudy[] = [];
+  let unreadable = 0;
+  for (const entry of wanted.slice(0, MAX_RECORDED_READS)) {
+    try {
+      studies.push(scrubbed(await metaApiClient.get<AdStudy>(`/${validateNumericId(entry.studyId, "study_id")}`, { fields: FIELDS })));
+    } catch {
+      unreadable += 1;
+    }
+  }
+  const notes: string[] = [];
+  if (unreadable) {
+    notes.push(
+      `${unreadable} creative test${unreadable === 1 ? "" : "s"} recorded by this server could not be read ` +
+        "(deleted in Ads Manager, out of this connection's reach, or Meta did not answer).",
+    );
+  }
+  if (wanted.length > MAX_RECORDED_READS) notes.push(`Only the newest ${MAX_RECORDED_READS} recorded creative tests were read.`);
+  if (entries.length > MAX_RECORDED_SCAN) notes.push(`Only the newest ${MAX_RECORDED_SCAN} creative tests recorded for this user were looked at.`);
+  return { studies, notes };
+}
+
 export function registerABTestingTools(server: McpServer): void {
   // ─── List studies ─────────────────────────────────────────────
   server.registerTool(
@@ -399,8 +478,9 @@ export function registerABTestingTools(server: McpServer): void {
         "List the A/B tests and lift studies on an ad account, or on one campaign or ad set (entity_id), optionally of one type, " +
         "with their state (scheduled, running, ended, canceled). Meta does not list API-made studies on the account itself, so the " +
         "account's campaigns and ad sets are read with their studies (measured). Meta lists creative tests (SPLIT_TEST_V2) nowhere, not " +
-        "even on their ads' ad set or campaign (measured): read one by its ID with ads_get_study_details. Study names come inside an " +
-        "untrusted-content fence.",
+        "even on their ads' ad set or campaign (measured), so the ones this signed-in user created through this server are listed from the " +
+        "server's own record and read back from Meta; one made in Ads Manager or by another user is read only by its ID " +
+        "(ads_get_study_details). Study names come inside an untrusted-content fence.",
       inputSchema: {
         account_id: z.string().describe("Ad account ID"),
         entity_id: z.string().optional().describe("Only the studies of this campaign or ad set"),
@@ -451,6 +531,11 @@ export function registerABTestingTools(server: McpServer): void {
         complete &&= direct.complete;
       }
 
+      const recorded = !type || type === CREATIVE_TEST
+        ? await readRecordedTests(account, entity_id === undefined ? undefined : scope)
+        : { studies: [], notes: [] };
+      add(recorded.studies);
+
       const matching = [...studies.values()]
         .filter((s) => !type || s.type === type)
         .sort((a, b) => (metaTimeSeconds(b.start_time) ?? 0) - (metaTimeSeconds(a.start_time) ?? 0));
@@ -458,6 +543,7 @@ export function registerABTestingTools(server: McpServer): void {
       const lines = [
         `${plural(shown.length)} on ${scope}${type ? ` of type ${type}` : ""}${matching.length > limit ? ` (of ${matching.length}; raise limit to see more)` : ""}.`,
         ...(complete ? [] : ["The account's campaigns or ad sets could not all be read, so there may be more studies."]),
+        ...recorded.notes,
         ...(shown.length ? fence(shown.map(studyLine)) : []),
       ];
       return { content: [{ type: "text", text: lines.join("\n") }] };
@@ -584,10 +670,10 @@ export function registerABTestingTools(server: McpServer): void {
 
       const checked = await checkTestAds(account, ads, plan.config);
       if (checked.problems.length) throw new Error(`Not created: ${checked.problems.join(" ")}`);
-      if (checked.unconfirmed.length || !checked.campaign?.id || !checked.holder) {
+      if (checked.unconfirmed.length || !checked.campaign?.id || !checked.adset?.id || !checked.holder) {
         throw new Error(`Not created: could not confirm that Meta would take it, so nothing was written: ${checked.unconfirmed.join("; ")}.`);
       }
-      const { campaign, holder } = checked;
+      const { campaign, adset, holder } = checked;
 
       const owner = business ?? await accountBusiness(account);
       const body: Record<string, string | number> = {
@@ -628,8 +714,10 @@ export function registerABTestingTools(server: McpServer): void {
       lines.push(
         "When the test has run, Meta marks the high performers (read them with ads_get_study_details, include_results). " +
           "It names no single winner and changes nothing when the test ends: the ads keep running on the campaign's budget. " +
-          "Until it starts, ads_experiment_abtest_update_test can edit or cancel it. " +
-          "Keep its ID: Meta lists creative tests nowhere, so ads_get_ad_studies will not find it.",
+          "Until it starts, ads_experiment_abtest_update_test can edit or cancel it.",
+        await recordCreativeTest({
+          studyId: created.id, accountId: account, campaignId: campaign.id!, adSetId: adset.id!, createdAt: Math.floor(Date.now() / 1000),
+        }),
       );
       return { content: [{ type: "text", text: lines.join("\n") }] };
     },
@@ -841,6 +929,7 @@ export function registerABTestingTools(server: McpServer): void {
           if (wasRefused(err)) throw err;
           throw new Error(`Meta's answer was lost (${why(err)}): study ${id} may or may not have been deleted. Read it with ads_get_study_details.`);
         }
+        if (study.type === CREATIVE_TEST) await forgetCreativeTest(id);
         return { content: [{ type: "text", text: `Study ${id} was canceled before it started: Meta deleted it, so it will not run.` }] };
       }
 
