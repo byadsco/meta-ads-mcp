@@ -16,6 +16,7 @@ export interface AdStudyObjective {
   name?: string;
   type?: string;
   is_primary?: boolean;
+  results?: unknown;
 }
 
 export interface AdStudy {

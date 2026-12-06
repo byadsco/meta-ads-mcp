@@ -71,6 +71,7 @@ export const PAUSED_ONLY_WRITE_TOOLS: Readonly<Record<string, PausedOnlyRule>> =
   ads_update_ad_rule: "excluded",
   ads_delete_ad_rule: "excluded",
   ads_create_ad_study: "excluded",
+  ads_experiment_creative_create_test: "excluded",
   ads_experiment_abtest_update_test: "excluded",
   ads_create_async_report: "allow",
   ads_run_report_and_wait: "allow",

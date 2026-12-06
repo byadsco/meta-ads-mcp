@@ -275,6 +275,33 @@ Measured with paused campaigns and ad sets, and studies scheduled a week ahead, 
   - Before the start, `cells: [{ id, treatment_percentage }, …, { name, treatment_percentage, adsets }]` changed the split to 34/33/33 and added a cell.
 - **Deleting.** `DELETE /{study_id}` on a study that has not started answers `{ success: true }`, and the study can no longer be read. Meta documents that the start and the split of a running study cannot change, and that its end can only move to a time in the future.
 
+## Creative tests (measured 2026-12-06)
+
+Measured with paused campaigns, ad sets and ads, and tests scheduled a week ahead, all deleted afterwards. A creative test is a study of type `SPLIT_TEST_V2`, created like the others on the Business Manager (`POST /{business_id}/ad_studies`).
+
+- **Accepted** on a paused campaign with:
+  - `start_time`, `end_time`, `cooldown_start_time` = `start_time`, `observation_end_time` = `end_time`. Without the last two Meta answers "The end time must be at or before the observation end time" (subcode 1840009);
+  - `cells`: `[{ name, treatment_percentage, ads: [ad_id] }, …]`;
+  - `creative_test_config`: `{ daily_budget }` or `{ lifetime_budget_percentage }`.
+- **Cells.** 2 to 7 (8 answers subcode 5024028). Meta also took percentages adding up to 90, a 95/5 split, a decimal percentage and two ads in one cell; the tool asks for whole percentages adding up to 100 and one ad per cell, as Ads Manager shows them.
+- **Ads.** All in one ad set: ads in two ad sets of one campaign, or in two campaigns, answer subcode 5024020.
+- **Bidding.** The level that holds the budget (the campaign with a campaign budget, otherwise the ad set) must bid `LOWEST_COST_WITHOUT_CAP`; a cost cap answers subcode 5024022. Both levels read their `bid_strategy`, `daily_budget` and `lifetime_budget` through the ad (`adset{…}`, `campaign{…}`); an unset budget reads back as `"0"`.
+- **Test budget.**
+  - A daily budget takes `daily_budget` in the account's minor unit; 1 was accepted, above that daily budget answers subcode 5024016.
+  - A lifetime budget takes `lifetime_budget_percentage`; 0 to 100 were accepted, 101 is refused as a parameter.
+  - The other kind of test budget answers subcode 5024025, at the campaign and at the ad set. Neither answers subcode 5024026; no `creative_test_config` at all answers subcode 1840101.
+- **Overlap.** An ad already in a scheduled or running test is refused with subcode 1840001, which names that test. Another ad of the same ad set or campaign is accepted, and so is an ad set already in an A/B test.
+- **Reading.**
+  - The study reads with the usual fields. `creative_test_config` cannot be read (#100).
+  - A cell gives `id`, `name` and `treatment_percentage`, but not its ads: `cells{ads{id}}` returns cells without them, and `/{cell_id}?fields=ads` is "nonexisting field".
+  - Meta adds an objective itself (`cost_per_result`, `NONSALES`, primary). Its `results` answer code 2000000, "Your A/B test results are unavailable because your test didn't run for at least 3 days", until then.
+- **Listing.** A creative test is listed nowhere: not by `/{business_id}/ad_studies`, `/me/ad_studies` or `/act_{id}/ad_studies`, nor by the `ad_studies` edge of its ad set or campaign (directly or nested under the account's), and an ad has no `ad_studies` field or edge.
+- **Changing.**
+  - A later `end_time` alone answers subcode 1840009; with `observation_end_time` moved to it, it succeeds.
+  - Before the start, a 60/40 split and a new `creative_test_config` were accepted.
+- **Deleting.** `DELETE /{study_id}` before the start answers `{ success: true }`; reading it afterwards answers code 100, subcode 33.
+- **Not measured:** ads that have already delivered, results with real data, and what Meta does when a test ends.
+
 ## Custom audiences (measured 2026-10-28)
 
 Measured with a customer-list audience, a website audience and paused ad sets, all deleted afterwards. Only fictional people were sent (`@example.com` addresses, 555 numbers).
