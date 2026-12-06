@@ -23,12 +23,10 @@ export interface CreativeTestEntry {
 
 export interface CreativeTestRepo {
   record(tenant: string, entry: CreativeTestEntry): Promise<void>;
-  /** Newest first. */
-  list(tenant: string, accountId: string): Promise<CreativeTestEntry[]>;
+  /** The tenant's newest tests across its accounts, newest first, at most `max`. */
+  newest(tenant: string, max: number): Promise<CreativeTestEntry[]>;
   remove(tenant: string, studyId: string): Promise<void>;
 }
-
-const newestFirst = (entries: CreativeTestEntry[]) => entries.sort((a, b) => b.createdAt - a.createdAt);
 
 export class InMemoryCreativeTestRepo implements CreativeTestRepo {
   private readonly tenants = new Map<string, Map<string, CreativeTestEntry>>();
@@ -39,8 +37,11 @@ export class InMemoryCreativeTestRepo implements CreativeTestRepo {
     this.tenants.set(tenant, own);
   }
 
-  async list(tenant: string, accountId: string): Promise<CreativeTestEntry[]> {
-    return newestFirst([...(this.tenants.get(tenant)?.values() ?? [])].filter((e) => e.accountId === accountId).map((e) => ({ ...e })));
+  async newest(tenant: string, max: number): Promise<CreativeTestEntry[]> {
+    return [...(this.tenants.get(tenant)?.values() ?? [])]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, max)
+      .map((e) => ({ ...e }));
   }
 
   async remove(tenant: string, studyId: string): Promise<void> {
@@ -59,10 +60,10 @@ export class FirestoreCreativeTestRepo implements CreativeTestRepo {
     await this.tests(tenant).doc(entry.studyId).set(entry);
   }
 
-  // One equality filter needs no composite index; a tenant has few tests per account, so they are sorted here.
-  async list(tenant: string, accountId: string): Promise<CreativeTestEntry[]> {
-    const snap = await this.tests(tenant).where("accountId", "==", accountId).get();
-    return newestFirst(snap.docs.map((d) => d.data() as CreativeTestEntry));
+  // Ordered by one field with a limit: Firestore's automatic single-field index serves it, so no composite index is deployed.
+  async newest(tenant: string, max: number): Promise<CreativeTestEntry[]> {
+    const snap = await this.tests(tenant).orderBy("createdAt", "desc").limit(max).get();
+    return snap.docs.map((d) => d.data() as CreativeTestEntry);
   }
 
   async remove(tenant: string, studyId: string): Promise<void> {

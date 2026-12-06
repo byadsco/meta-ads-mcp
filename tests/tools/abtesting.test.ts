@@ -512,9 +512,9 @@ describe("A/B tests and lift studies", () => {
       start_time: isoDay(now() + 7 * DAY), end_time: isoDay(now() + 14 * DAY),
     };
     const list = (args: Record<string, unknown> = {}) => call("ads_get_ad_studies", { account_id: "123", limit: 25, ...args });
-    const failing = (method: "record" | "list") => ({
+    const failing = (method: "record" | "newest") => ({
       record: async () => { if (method === "record") throw new Error("unavailable"); },
-      list: async () => { if (method === "list") throw new Error("unavailable"); return []; },
+      newest: async () => { if (method === "newest") throw new Error("unavailable"); return []; },
       remove: async () => {},
     });
 
@@ -531,7 +531,7 @@ describe("A/B tests and lift studies", () => {
       const created = await call("ads_experiment_creative_create_test", createArgs);
 
       expect(created).toMatch(/ads_get_ad_studies lists it/);
-      expect(await repo.list(tenant, "act_123")).toEqual([
+      expect(await repo.newest(tenant, 100)).toEqual([
         expect.objectContaining({ studyId: "9001", accountId: "act_123", campaignId: "2001", adSetId: "3001" }),
       ]);
       const listed = await list();
@@ -583,11 +583,11 @@ describe("A/B tests and lift studies", () => {
 
       expect(fenced(text)).toContain("study_id 9101");
       expect(text).toMatch(/1 creative test recorded by this server could not be read/);
-      expect((await repo.list(tenant, "act_123")).map((e) => e.studyId).sort()).toEqual(["9101", "9102"]);
+      expect((await repo.newest(tenant, 100)).map((e) => e.studyId).sort()).toEqual(["9101", "9102"]);
     });
 
     it("still lists the other studies when its record cannot be read", async () => {
-      configureCreativeTestRepoForTests(failing("list"));
+      configureCreativeTestRepoForTests(failing("newest"));
       stubMeta({ ...emptyAccount, "GET /act_123/ad_studies": () => ({ data: [study("9003")] }) });
 
       const text = await list();
@@ -627,7 +627,61 @@ describe("A/B tests and lift studies", () => {
 
       await call("ads_experiment_abtest_update_test", { study_id: "9101", action: "cancel" });
 
-      expect(await repo.list(tenant, "act_123")).toEqual([]);
+      expect(await repo.newest(tenant, 100)).toEqual([]);
+    });
+
+    it("keeps each signed-in user's tests apart when they create, list and cancel on the same account", async () => {
+      await repo.record(tenant, recorded("9900"));
+      let next = 9200;
+      stubMeta({
+        ...createRoutes,
+        ...emptyAccount,
+        "POST /7001/ad_studies": () => ({ id: String(++next) }),
+        "GET /9201": () => creative("9201", { start_time: metaTime(now() + 7 * DAY), end_time: metaTime(now() + 14 * DAY) }),
+        "GET /9202": () => creative("9202"),
+        "GET /9900": () => creative("9900"),
+        "DELETE /9201": () => ({ success: true }),
+      });
+      const as = <T,>(fbUserId: string, work: () => Promise<T>) => requestContext.run({ accessToken: "test-access-token", fbUserId }, work);
+      const ids = async (who: string) => (await repo.newest(who, 100)).map((e) => e.studyId);
+
+      await as("user-1", () => call("ads_experiment_creative_create_test", createArgs));
+      await as("user-2", () => call("ads_experiment_creative_create_test", createArgs));
+
+      expect(await ids("user-1")).toEqual(["9201"]);
+      expect(await ids("user-2")).toEqual(["9202"]);
+      const seenBy1 = fenced(await as("user-1", () => list()));
+      expect(seenBy1).toContain("study_id 9201");
+      expect(seenBy1).not.toContain("study_id 9202");
+      expect(seenBy1).not.toContain("study_id 9900");
+      const seenBy2 = fenced(await as("user-2", () => list()));
+      expect(seenBy2).toContain("study_id 9202");
+      expect(seenBy2).not.toContain("study_id 9201");
+
+      await as("user-1", () => call("ads_experiment_abtest_update_test", { study_id: "9201", action: "cancel" }));
+
+      expect(await ids("user-1")).toEqual([]);
+      expect(await ids("user-2")).toEqual(["9202"]);
+      expect(await ids(tenant)).toEqual(["9900"]);
+    });
+
+    it("looks at no more than the user's newest 200 records, and says so when there are more", async () => {
+      let asked = 0;
+      configureCreativeTestRepoForTests({
+        record: async () => {},
+        remove: async () => {},
+        newest: async (_tenant: string, max: number) => {
+          asked = max;
+          return Array.from({ length: max }, (_, i) => ({ ...recorded(String(9300 + i)), accountId: "act_999" }));
+        },
+      });
+      stubMeta(emptyAccount);
+
+      const text = await list();
+
+      expect(asked).toBe(201);
+      expect(text).toMatch(/Only the newest 200 creative tests recorded for this user were looked at/);
+      expect(fetchCallSummary().filter((c) => /^GET \/93\d\d$/.test(c))).toEqual([]);
     });
   });
 

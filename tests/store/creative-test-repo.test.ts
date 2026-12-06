@@ -14,6 +14,7 @@ const entry = (studyId: string, accountId = "act_3001", createdAt = 1000): Creat
 
 function fakeFirestore() {
   const written = new Map<string, CreativeTestEntry>();
+  const queries: Array<{ field: string; direction: string; limit: number }> = [];
   const db = {
     collection: (c: string) => ({
       doc: (userId: string) => ({
@@ -24,36 +25,42 @@ function fakeFirestore() {
               set: async (doc: CreativeTestEntry) => { written.set(prefix + id, doc); },
               delete: async () => { written.delete(prefix + id); },
             }),
-            where: (field: keyof CreativeTestEntry, op: string, value: string) => ({
-              get: async () => {
-                expect(op).toBe("==");
-                const docs = [...written.entries()]
-                  .filter(([key, doc]) => key.startsWith(prefix) && doc[field] === value)
-                  .map(([, doc]) => ({ data: () => doc }));
-                return { docs };
-              },
+            orderBy: (field: keyof CreativeTestEntry, direction: string) => ({
+              limit: (limit: number) => ({
+                get: async () => {
+                  queries.push({ field, direction, limit });
+                  const docs = [...written.entries()]
+                    .filter(([key]) => key.startsWith(prefix))
+                    .map(([, doc]) => doc)
+                    .sort((a, b) => (direction === "desc" ? Number(b[field]) - Number(a[field]) : Number(a[field]) - Number(b[field])))
+                    .slice(0, limit)
+                    .map((doc) => ({ data: () => doc }));
+                  return { docs };
+                },
+              }),
             }),
           };
         },
       }),
     }),
   };
-  return { db, written };
+  return { db, written, queries };
 }
 
 function behavesAsRegistry(make: () => CreativeTestRepo) {
-  it("lists a tenant's tests of one account, newest first", async () => {
+  it("gives a tenant's newest tests across its accounts, newest first, no more than asked", async () => {
     const repo = make();
     await repo.record("user-1", entry("9001", "act_3001", 100));
     await repo.record("user-1", entry("9002", "act_3001", 300));
     await repo.record("user-1", entry("9003", "act_3002", 200));
-    expect((await repo.list("user-1", "act_3001")).map((e) => e.studyId)).toEqual(["9002", "9001"]);
+    expect((await repo.newest("user-1", 10)).map((e) => e.studyId)).toEqual(["9002", "9003", "9001"]);
+    expect((await repo.newest("user-1", 2)).map((e) => e.studyId)).toEqual(["9002", "9003"]);
   });
 
-  it("never lists another tenant's tests", async () => {
+  it("never gives another tenant's tests", async () => {
     const repo = make();
     await repo.record("user-1", entry("9001"));
-    expect(await repo.list("user-2", "act_3001")).toEqual([]);
+    expect(await repo.newest("user-2", 10)).toEqual([]);
   });
 
   it("removes one test for its tenant only", async () => {
@@ -61,8 +68,8 @@ function behavesAsRegistry(make: () => CreativeTestRepo) {
     await repo.record("user-1", entry("9001"));
     await repo.record("user-2", entry("9001"));
     await repo.remove("user-1", "9001");
-    expect(await repo.list("user-1", "act_3001")).toEqual([]);
-    expect((await repo.list("user-2", "act_3001")).map((e) => e.studyId)).toEqual(["9001"]);
+    expect(await repo.newest("user-1", 10)).toEqual([]);
+    expect((await repo.newest("user-2", 10)).map((e) => e.studyId)).toEqual(["9001"]);
   });
 }
 
@@ -78,6 +85,13 @@ describe("creative-test-repo", () => {
       const { db, written } = fakeFirestore();
       await new FirestoreCreativeTestRepo(db as never).record("user-1", entry("9001"));
       expect([...written.keys()]).toEqual(["users/user-1/creative_tests/9001"]);
+    });
+
+    // One field ordered and a limit: Firestore's automatic index serves it, and no read goes past the limit.
+    it("asks Firestore for no more than it needs, by creation time", async () => {
+      const { db, queries } = fakeFirestore();
+      await new FirestoreCreativeTestRepo(db as never).newest("user-1", 201);
+      expect(queries).toEqual([{ field: "createdAt", direction: "desc", limit: 201 }]);
     });
   });
 

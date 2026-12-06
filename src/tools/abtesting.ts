@@ -60,6 +60,8 @@ const SUGGESTED_TEST_SHARE = 20;
 // The create tool takes at most 10 objectives.
 const MAX_RESULT_READS = 10;
 const MAX_RECORDED_READS = 25;
+// The user's newest records looked at per listing, across accounts: a bounded Firestore read.
+const MAX_RECORDED_SCAN = 200;
 
 const STUDY_TYPES = ["SPLIT_TEST", "LIFT"] as const;
 const LISTED_TYPES = [
@@ -434,12 +436,14 @@ async function readRecordedTests(account: string, entity: string | undefined): P
   if (!tenant) return { studies: [], notes: ["Creative tests are not listed for this connection: it has no signed-in user, and Meta lists them nowhere."] };
   let entries: CreativeTestEntry[];
   try {
-    entries = await getCreativeTestRepo().list(tenant, account);
+    entries = await getCreativeTestRepo().newest(tenant, MAX_RECORDED_SCAN + 1);
   } catch (err) {
     logger.warn({ event: "creative_test_list_failed", err: why(err) }, "Could not read the recorded creative tests");
     return { studies: [], notes: ["The creative tests recorded by this server could not be read, so they are missing here."] };
   }
-  const wanted = entries.filter((e) => entity === undefined || e.campaignId === entity || e.adSetId === entity);
+  const wanted = entries
+    .slice(0, MAX_RECORDED_SCAN)
+    .filter((e) => e.accountId === account && (entity === undefined || e.campaignId === entity || e.adSetId === entity));
   const studies: AdStudy[] = [];
   let unreadable = 0;
   for (const entry of wanted.slice(0, MAX_RECORDED_READS)) {
@@ -457,6 +461,7 @@ async function readRecordedTests(account: string, entity: string | undefined): P
     );
   }
   if (wanted.length > MAX_RECORDED_READS) notes.push(`Only the newest ${MAX_RECORDED_READS} recorded creative tests were read.`);
+  if (entries.length > MAX_RECORDED_SCAN) notes.push(`Only the newest ${MAX_RECORDED_SCAN} creative tests recorded for this user were looked at.`);
   return { studies, notes };
 }
 
