@@ -147,7 +147,7 @@ describe("the write tools on a paused-only connection", () => {
     "ads_update_ad_creative", "ads_update_entity", "ads_create_budget_schedule", "ads_update_budget_schedule",
     "ads_delete_budget_schedule", "ads_update_lead_form", "ads_share_custom_audience", "ads_unshare_custom_audience",
     "ads_delete_custom_audience", "ads_update_custom_audience", "ads_update_custom_audience_users", "ads_create_ad_rule",
-    "ads_update_ad_rule", "ads_delete_ad_rule", "ads_create_ad_study", "ads_experiment_abtest_update_test",
+    "ads_update_ad_rule", "ads_delete_ad_rule", "ads_create_ad_study", "ads_experiment_abtest_update_test", "ads_experiment_creative_create_test",
     "ads_update_spend_cap", "ads_assign_user_to_asset", "ads_remove_user_from_asset", "ads_update_ad_content",
     "ads_delete_campaign", "ads_delete_ad_set", "ads_delete_ad", "ads_delete_ad_creative", "ads_delete_test_lead",
     "ads_delete_comment", "whatsapp_delete_template", "whatsapp_delete_flow", "whatsapp_delete_qr_code",

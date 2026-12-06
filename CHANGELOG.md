@@ -9,6 +9,14 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- **Creative tests: `ads_experiment_creative_create_test`** (172 → 173 tools). It compares 2 to 7 ads of one ad set, one ad per cell, with a test budget set aside from the campaign's or ad set's, like Ads Manager's creative test (Meta's `SPLIT_TEST_V2`). Measured on Graph API v26.0 (2026-12-06); the details are in `docs/meta-creative-ground-truth.md`.
+  - Before writing, it reads every ad: it must be the account's, all in one ad set, and the level that holds the budget must bid for Highest volume and have the kind of budget the test budget takes from (`daily_budget`, at most that daily budget, or `lifetime_budget_percentage` of a lifetime budget). The split defaults to whole percentages (3 ads: 34/33/33). A failed read, or a budget or bid strategy Meta does not give, writes nothing.
+  - Meta lists creative tests nowhere, so the answer asks to keep the test's ID. A lost answer is not sent again, and the agent is told not to create the test again but to let the person check the account's tests in Ads Manager: a test made and then canceled would not stop a second one.
+  - `ads_experiment_check_eligibility` checks a creative test the same way (`type` `SPLIT_TEST_V2`, `ads`, `cell_percentages` and the test budget).
+  - `ads_get_study_details` takes `include_results`: it reads each objective's results, a creative test's high performers and its confidence for each ad, and the results of A/B tests and lift studies too. Results that cannot be read yet (Meta gives none before a test has run 3 days) are said so per objective.
+  - `ads_experiment_abtest_update_test` edits and cancels creative tests. Moving the end of any study past its observation end now moves that too: Meta refused a later `end_time` alone (subcode 1840009), lift studies included.
+  - Paused-only connections are not offered the new tool.
+
 - **Creatives for a person to approve, faster to build** (no new tools).
   - `ads_upload_ad_video` waits up to 60 s for Meta to process the video (`wait_ready`, on by default) and says whether it is ready, still processing (with its progress) or failed, with the thumbnail Meta made for it. A video still processing is fine: the answer says to check it with `ads_get_video_details` before creating the ad. The wait counts the upload's own time: it never goes past 80 s from the call's start, each status read is bounded by what is left and never retried, and a cancelled call stops waiting. The upload itself keeps its usual limits.
   - `ads_create_ad_creative` uses the video's own thumbnail (the one Meta prefers) when a video built from scratch comes with no `image_hash` or `image_url`, as Ads Manager does. That URL passes the same public-address check as one the caller gives. With no thumbnail made yet, it says to wait instead of creating anything. A carousel card's video still needs its own thumbnail.

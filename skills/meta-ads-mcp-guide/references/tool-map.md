@@ -1,6 +1,6 @@
 # Tool map
 
-Every tool this server registers, grouped by what you are trying to do. 172 in total; 95 are read-only.
+Every tool this server registers, grouped by what you are trying to do. 173 in total; 95 are read-only.
 
 A ⚠️ marks a tool that changes live data, spends money or touches stored credentials. Read the tool's own description before calling one: it carries the argument rules this map deliberately leaves out.
 
@@ -169,10 +169,11 @@ A ⚠️ marks a tool that changes live data, spends money or touches stored cre
 
 ## A/B testing
 
-- `ads_get_ad_studies` — List the account's A/B tests and lift studies, or one campaign's or ad set's, with their state.
-- `ads_experiment_check_eligibility` — Check a planned test before creating it: Business Manager, cells, ownership, overlapping tests, times. Meta has no dry run.
+- `ads_get_ad_studies` — List the account's A/B tests and lift studies, or one campaign's or ad set's, with their state. Creative tests are listed nowhere by Meta: keep their IDs.
+- `ads_experiment_check_eligibility` — Check a planned A/B test, lift study or creative test before creating it: Business Manager, cells or ads, ownership, bid strategy, test budget, overlapping A/B tests and lift studies, times. Meta has no dry run.
 - `ads_create_ad_study` ⚠️ — Create an A/B test between two or more cells, or a lift study with a control group, on the account's Business Manager.
-- `ads_get_study_details` — One study: type, state, times, cells and objectives.
+- `ads_experiment_creative_create_test` ⚠️ — Create a creative test: 2 to 7 ads of one ad set (Highest volume bidding), one per cell, with a test budget taken from the campaign's or ad set's.
+- `ads_get_study_details` — One study: type, state, times, cells and objectives; with include_results, each objective's results (a creative test's high performers).
 - `ads_experiment_abtest_update_test` ⚠️ — Rename a test, move its end, change its split before the start, or cancel it before it starts.
 
 ## Diagnostics and health

@@ -130,12 +130,12 @@ Catalogs need the `catalog_management` permission, which goes through Meta's app
 | `ads_experiment_list_tests` | `ads_get_ad_studies` | equivalent |
 | `ads_experiment_check_eligibility` | `ads_experiment_check_eligibility` | same name |
 | `ads_experiment_abtest_create_test` | `ads_create_ad_study` | equivalent |
-| `ads_experiment_abtest_get_test` | `ads_get_study_details` | partial (follow-up) |
+| `ads_experiment_abtest_get_test` | `ads_get_study_details` | equivalent |
 | `ads_experiment_abtest_update_test` | `ads_experiment_abtest_update_test` | same name |
 | `ads_experiment_lift_create_test` | `ads_create_ad_study` | equivalent |
-| `ads_experiment_lift_get_test` | `ads_get_study_details` | partial (follow-up) |
+| `ads_experiment_lift_get_test` | `ads_get_study_details` | equivalent |
 
-`ads_get_study_details` gives a study's type, state, times, cells and objectives, but not its results: the official tools return those too.
+`ads_get_study_details` gives a study's results with `include_results`. The official server has no tool for creative tests (Meta's `SPLIT_TEST_V2`); `ads_experiment_creative_create_test` creates them here, and the tools above read, edit and cancel them.
 
 ## Activity logs
 
