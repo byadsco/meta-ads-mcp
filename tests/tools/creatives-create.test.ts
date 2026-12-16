@@ -587,6 +587,7 @@ describe("ads_create_ad_creative profile_visit", () => {
     ["an ig_id that is not a number", { username: "brand.ig", ig_id: "bad" }],
     ["an ig_id past the precision of a number", { username: "brand.ig", ig_id: 2 ** 53 }],
     ["no ig_id", { username: "brand.ig" }],
+    ["an ig_id of zeros as text", { username: "brand.ig", ig_id: "000" }],
   ])("refuses %s from Meta, before writing", async (_label, profile) => {
     stubProfile(profile);
     await expect(createHandler()({ ...IG_POST, profile_visit: true })).rejects.toThrow(/Instagram account 1780/);

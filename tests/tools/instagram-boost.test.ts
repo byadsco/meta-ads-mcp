@@ -166,8 +166,11 @@ describe("ads_boost_ig_post", () => {
     expect(creative).not.toHaveProperty("call_to_action");
   });
 
-  it("refuses an Instagram account whose profile cannot be linked, before writing", async () => {
-    stubMeta({ destinationType: "INSTAGRAM_PROFILE_AND_FACEBOOK_PAGE", profile: { username: "..", ig_id: 230 } });
+  it.each([
+    ["a username of dots", { username: "..", ig_id: 230 }],
+    ["an ig_id of zero as text", { username: "brand.ig", ig_id: "0" }],
+  ])("refuses an Instagram account with %s, before writing", async (_label, profile) => {
+    stubMeta({ destinationType: "INSTAGRAM_PROFILE_AND_FACEBOOK_PAGE", profile });
     await expect(boost()).rejects.toThrow(/Instagram account 1780/);
     expect(posts()).toEqual([]);
   });

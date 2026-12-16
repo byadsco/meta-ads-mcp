@@ -47,7 +47,7 @@ export async function profileVisitFeed(pageId: string, instagramUserId: string):
   const username = typeof profile.username === "string" && /^(?!\.+$)[A-Za-z0-9._]{1,30}$/.test(profile.username) ? profile.username : undefined;
   const legacyId = typeof profile.ig_id === "number"
     ? (Number.isSafeInteger(profile.ig_id) && profile.ig_id > 0 ? String(profile.ig_id) : undefined)
-    : (typeof profile.ig_id === "string" && /^\d{1,20}$/.test(profile.ig_id) ? profile.ig_id : undefined);
+    : (typeof profile.ig_id === "string" && /^(?!0+$)\d{1,20}$/.test(profile.ig_id) ? profile.ig_id : undefined);
   if (!username || !legacyId) {
     throw new Error(`Meta did not return a usable username and ig_id for Instagram account ${instagramUserId}, which the profile buttons link to; nothing was created.`);
   }
