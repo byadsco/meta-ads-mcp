@@ -206,6 +206,18 @@ describe("registerBulkAdTools", () => {
         .every((f) => (f as { enroll_status: string }).enroll_status === "OPT_OUT")).toBe(true);
     });
 
+    it("marks every creative as political when asked, and none otherwise", async () => {
+      const tool = handlerFor("ads_bulk_create_video_ads");
+      const marked = stubOneReadyVideo();
+      await tool.handler({ ...BASE_ARGS, videos: [{ file_url: "https://cdn.example/a.mp4" }], authorization_category: "POLITICAL" });
+      expect(marked().get("authorization_category")).toBe("POLITICAL");
+
+      metaApiClient.resetForTests();
+      const unmarked = stubOneReadyVideo();
+      await tool.handler({ ...BASE_ARGS, videos: [{ file_url: "https://cdn.example/a.mp4" }] });
+      expect(unmarked().get("authorization_category")).toBeNull();
+    });
+
     it("lets a video's own text options override the shared ones, field by field", async () => {
       const tool = handlerFor("ads_bulk_create_video_ads");
       const creativeBody = stubOneReadyVideo();

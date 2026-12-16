@@ -20,6 +20,7 @@ import { READ, CREATE, UPDATE, DELETE, UPLOAD, WRITE_WARNING } from "./_register
 import { errorMessage } from "../meta/creative-rebuild.js";
 import {
   ADVANTAGE_CREATIVE_FEATURES,
+  AUTHORIZATION_CATEGORIES,
   CTA_TYPES,
   FEATURE_NAME_PATTERN,
   MAX_HEADLINE_LENGTH,
@@ -34,6 +35,14 @@ import { normalizeUrlTags } from "../utils/validation.js";
 import { effectiveLinkUrl } from "../meta/effective-link.js";
 
 export const ctaEnum = z.enum(CTA_TYPES);
+
+export const authorizationCategory = z.enum(AUTHORIZATION_CATEGORIES).optional().describe(
+  "Mark the ad as about social issues, elections or politics, like Ads Manager's checkbox. Required in a campaign whose " +
+    "special_ad_categories include ISSUES_ELECTIONS_POLITICS: Meta refuses an unmarked ad there (subcode 2446466). " +
+    "POLITICAL_WITH_DIGITALLY_CREATED_MEDIA when the media was digitally created or altered to look real. Ask the person " +
+    "which applies. The mark cannot be changed once the creative exists. Meta checks that the ad account is authorized for " +
+    "the Page (subcode 2708042); the 'Paid for by' disclaimer is checked in Ads Manager.",
+);
 
 export const MAX_TEXT_OPTIONS = 5;
 export { MAX_HEADLINE_LENGTH };
@@ -89,6 +98,9 @@ function advancedFields(fields: Record<string, unknown> | undefined): Record<str
   if (!fields) return {};
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(fields)) {
+    if (key === "authorization_category") {
+      throw new Error("Pass authorization_category with the tool's own authorization_category parameter, not in advanced_creative_fields.");
+    }
     if (!(ADVANCED_CREATIVE_FIELDS as readonly string[]).includes(key)) {
       throw new Error(`advanced_creative_fields takes only ${ADVANCED_CREATIVE_FIELDS.join(", ")}; ${JSON.stringify(key.slice(0, 64))} is not one of them.`);
     }
@@ -435,7 +447,9 @@ export function registerCreativeTools(server: McpServer): void {
     },
     async ({ creative_id, fields }) => {
       const id = validateMetaId(creative_id, "creative");
-      const fieldsParam = buildCreativeFieldsParam(fields);
+      const fieldsParam = fields && fields.length > 0
+        ? buildCreativeFieldsParam(fields)
+        : buildFieldsParam(undefined, [...CREATIVE_DEFAULT_FIELDS, "authorization_category", "effective_authorization_category"]);
       const creative = await metaApiClient.get<AdCreative>(`/${id}`, {
         fields: fieldsParam,
       });
@@ -449,6 +463,10 @@ export function registerCreativeTools(server: McpServer): void {
         `UTMs (url_tags): ${creative.url_tags ?? "N/A"}`,
         `Post ID: ${creative.effective_object_story_id ?? "N/A"}`,
       ];
+      const marks = [creative.authorization_category, creative.effective_authorization_category];
+      if (marks.some((mark) => mark && mark !== "NONE")) {
+        lines.push(`Social issues, elections or politics: declared ${marks[0] ?? "N/A"}, applied by Meta ${marks[1] ?? "N/A"}`);
+      }
 
       return {
         content: [
@@ -505,6 +523,7 @@ export function registerCreativeTools(server: McpServer): void {
           .record(z.string(), z.unknown())
           .optional()
           .describe(`Creative fields this tool does not model, sent as they are (text as is, objects as JSON), for what Ads Manager can do and the fields above cannot. Only these top-level fields: ${ADVANCED_CREATIVE_FIELDS.join(", ")}. Up to 16 KB in all. Meta validates them.`),
+        authorization_category: authorizationCategory,
       },
       annotations: { ...CREATE },
     },
@@ -515,7 +534,7 @@ export function registerCreativeTools(server: McpServer): void {
       advantage_creative, multi_advertiser_ads,
       destination, cards, display_link, multi_share_optimized, multi_share_end_card,
       dynamic_creative, placement_variants, language_variants, music, site_links,
-      advanced_creative_fields,
+      advanced_creative_fields, authorization_category,
     }) => {
       const advanced = advancedFields(advanced_creative_fields);
       if (site_links && advantage_creative?.site_extensions === "OPT_OUT") {
@@ -671,6 +690,7 @@ export function registerCreativeTools(server: McpServer): void {
       body.degrees_of_freedom_spec = JSON.stringify(featureSpec.degrees_of_freedom_spec);
       body.contextual_multi_ads = JSON.stringify(featureSpec.contextual_multi_ads);
       Object.assign(body, advanced);
+      if (authorization_category) body.authorization_category = authorization_category;
 
       const result = await metaApiClient.postForm<{ id: string }>(
         `/${accountPath}/adcreatives`,
@@ -698,6 +718,7 @@ export function registerCreativeTools(server: McpServer): void {
       const lines = [
         `Creative created successfully!\nID: ${result.id}\nName: ${name}${pageIdValidated ? `\nPage: ${pageIdValidated}` : ""}${objectStoryIdValidated ? `\nBoosted Post: ${objectStoryIdValidated}` : ""}${sourceInstagramMediaIdValidated ? `\nIG Post: ${sourceInstagramMediaIdValidated}` : ""}${effectiveStoryId ? `\nPost ID: ${effectiveStoryId}` : ""}\nCTA: ${effectiveCta ?? "N/A"}`,
       ];
+      if (authorization_category) lines.push(`Social issues, elections or politics: ${authorization_category}.`);
       if (cardInputs) lines.push(`Carousel: ${cardInputs.length} cards.`);
       if (variants) lines.push(variants.summary);
       if (music) lines.push("Music: Meta adds a track it picks.");

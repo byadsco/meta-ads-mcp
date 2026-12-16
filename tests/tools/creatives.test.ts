@@ -83,8 +83,22 @@ describe("registerCreativeTools", () => {
       const url = new URL(vi.mocked(fetch).mock.calls[0][0] as string);
       expect(url.pathname).toContain("/40123");
       expect(url.searchParams.get("fields")).toBe(
-        "id,name,title,body,image_hash,image_url,thumbnail_url,object_story_spec,asset_feed_spec,call_to_action_type,link_url,effective_object_story_id,status,url_tags,video_id,object_type,effective_instagram_media_id,source_instagram_media_id",
+        "id,name,title,body,image_hash,image_url,thumbnail_url,object_story_spec,asset_feed_spec,call_to_action_type,link_url,effective_object_story_id,status,url_tags,video_id,object_type,effective_instagram_media_id,source_instagram_media_id,authorization_category,effective_authorization_category",
       );
+      expect(result.content[0].text).not.toContain("Social issues");
+    });
+
+    // Meta reports the declared and the applied mark as separate fields.
+    it("shows the political mark the creative declares and the one Meta applies", async () => {
+      const server = createMockMcpServer();
+      registerCreativeTools(server as never);
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(mockFetchResponse({
+        id: "40124", name: "Marked", authorization_category: "NONE", effective_authorization_category: "POLITICAL",
+      })));
+
+      const result = await server._registeredTools[1].handler({ creative_id: "40124", fields: undefined }) as { content: Array<{ type: string; text: string }> };
+
+      expect(result.content[0].text).toContain("Social issues, elections or politics: declared NONE, applied by Meta POLITICAL");
     });
 
     it("uses custom fields when provided", async () => {

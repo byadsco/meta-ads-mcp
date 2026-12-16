@@ -65,6 +65,12 @@ describe("readCopy", () => {
       .toEqual({ source: "post", copy: { primary: ["Post text"], headlines: ["Post title"], descriptions: [] } });
   });
 
+  it("declines a creative Meta marks political that does not declare it", () => {
+    expect(readCopy(singleImage({ id: "4009", effective_authorization_category: "POLITICAL" }))).toEqual({
+      unsupported: expect.stringMatching(/creative 4009 .*politics/),
+    });
+  });
+
   it("declines carousels and dynamic creative feeds", () => {
     expect(readCopy(singleImage({ object_story_spec: { page_id: "6001", link_data: { child_attachments: [] } } })))
       .toEqual({ unsupported: expect.stringMatching(/carousel/) });

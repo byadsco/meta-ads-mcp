@@ -57,6 +57,14 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- **Ads about social issues, elections or politics can be created.** In a campaign with `ISSUES_ELECTIONS_POLITICS`, Meta refused every ad made here (subcode 2446466): its creative has to be marked political, and no tool could send that mark. Measured on Graph API v26.0 (2026-12-16); the details are in `docs/meta-creative-ground-truth.md`.
+  - `ads_create_ad_creative`, `ads_boost_ig_post` and `ads_bulk_create_video_ads` take `authorization_category`: `POLITICAL`, or `POLITICAL_WITH_DIGITALLY_CREATED_MEDIA` for media digitally created or altered to look real. Without it nothing changes. Meta reads the mark only on the creative, ignores it on the ad, and refuses to change it later.
+  - A boost without the mark keeps the tag it had, so one made before this change is still found and not made twice.
+  - `ads_update_ad_url_tags`, `ads_update_ad_content`, the post edit and the creative swap in `ads_clone_ad_set_bundle` keep the mark on the replacement: without it Meta would refuse the replacement in a political campaign. A creative whose mark only Meta applied (`effective_authorization_category`) is not rebuilt, before anything is written: a copy would either drop the mark or declare it for the advertiser. The result names the creative.
+  - `ads_get_creative_details` shows the mark the creative declares and the one Meta applies, when either is political.
+  - Meta's refusals 2446466 (creative not marked), 2708042 (ad account not authorized for the Page) and 2708008 (person not authorized, also inside a 2909035) now say the next step.
+  - `advanced_creative_fields` points `authorization_category` at the new parameter.
+
 - **Rebuilding a creative made in Ads Manager no longer fails with `(#3) Application does not have the capability`.** `ads_update_ad_url_tags`, `ads_update_ad_content`, the post edit and the creative swap in `ads_clone_ad_set_bundle` copy a creative's `destination_spec` and Advantage+ settings onto the replacement. Measured on Graph API v26.0 (2026-11-19):
   - **The shop setting.** Ads Manager's own shop setting reads back as `destination_spec.native_commerce_experience`, and Meta answers #3 when an app sends it. Its opt-out (`product_browsing` `OPT_OUT`) is now written as `destination_type: "WEBSITE_AND_SHOP_OPT_OUT"`, which Meta accepts and reads back, so the replacement keeps the shop off. Any other value of it is left out with a warning, and the replacement follows Meta's default. A writable `destination_type` is still carried as it is.
   - **`image_background_gen` turned on** is dropped with a warning: Meta takes it only with a catalog (subcode 3858293), which a rebuilt creative does not carry. Turned off, it is kept.

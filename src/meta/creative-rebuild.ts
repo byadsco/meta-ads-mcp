@@ -9,7 +9,7 @@ import type { Ad, AdCreative } from "./types/index.js";
 // The ad keeps its ID and history, and goes back through review.
 
 export const CREATIVE_REBUILD_FIELDS =
-  "id,name,object_story_spec,asset_feed_spec,effective_object_story_id,url_tags,instagram_user_id,source_instagram_media_id,effective_instagram_media_id,link_url,degrees_of_freedom_spec,destination_spec,wamo_whatsapp_identity_spec,call_to_action_type,adlabels,contextual_multi_ads,platform_customizations";
+  "id,name,object_story_spec,asset_feed_spec,effective_object_story_id,url_tags,instagram_user_id,source_instagram_media_id,effective_instagram_media_id,link_url,degrees_of_freedom_spec,destination_spec,wamo_whatsapp_identity_spec,call_to_action_type,adlabels,contextual_multi_ads,platform_customizations,authorization_category,effective_authorization_category";
 
 // asset_feed_spec keys that hold ad content. A feed with none of them (some
 // carousels report only promotional_metadata) does not change what the ad
@@ -70,7 +70,22 @@ export function cleanDegreesOfFreedomSpec(
 
 // Fields that live beside the story/spec rather than inside it, carried onto
 // every replacement so a rebuild changes only what was asked.
+// A mark only Meta applied (effective_authorization_category) cannot go on a
+// replacement: carrying it declares it for the advertiser, and dropping it loses
+// it. A political campaign never holds such a creative: Meta refuses an
+// undeclared one there (2446466).
+export function undeclaredPoliticalMark(creative: AdCreative): string | undefined {
+  const declared = creative.authorization_category;
+  const applied = creative.effective_authorization_category;
+  if ((declared && declared !== "NONE") || !applied || applied === "NONE") return undefined;
+  return `Meta treats creative ${creative.id} as about social issues, elections or politics (${applied}), but it does not declare it, ` +
+    "so it is not rebuilt: a copy would either drop the mark or declare it for the advertiser. " +
+    "Make a new creative with authorization_category if the ad is political, and put it on the ad.";
+}
+
 export function carryOverFields(creative: AdCreative): { body: Record<string, string>; warnings: string[] } {
+  const political = undeclaredPoliticalMark(creative);
+  if (political) throw new Error(political);
   const body: Record<string, string> = {};
   const warnings: string[] = [];
 
@@ -125,6 +140,9 @@ export function carryOverFields(creative: AdCreative): { body: Record<string, st
     .map((label) => (label.id ? { id: label.id } : label.name ? { name: label.name } : undefined))
     .filter((label): label is { id: string } | { name: string } => label !== undefined);
   if (adlabels.length > 0) body.adlabels = JSON.stringify(adlabels);
+  // A replacement left unmarked is refused in a political campaign (2446466).
+  const mark = creative.authorization_category;
+  if (mark && mark !== "NONE") body.authorization_category = mark;
 
   return { body, warnings };
 }

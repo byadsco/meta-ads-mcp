@@ -7,7 +7,7 @@ import { singleLine } from "../utils/single-line.js";
 import { wasRefused } from "../meta/errors.js";
 import { createHash } from "node:crypto";
 import { readList } from "../meta/read-list.js";
-import { ctaEnum } from "./creatives.js";
+import { authorizationCategory, ctaEnum } from "./creatives.js";
 import {
   INSTAGRAM_ACCOUNT_FIELDS,
   INSTAGRAM_MEDIA_DEFAULT_FIELDS,
@@ -126,10 +126,11 @@ export function registerInstagramTools(server: McpServer): void {
         name: z.string().min(1).max(400).optional().describe("Name for the creative and the ad"),
         call_to_action_type: ctaEnum.optional().describe("Button to add under the post"),
         link_url: z.string().url().optional().describe("Where the button leads"),
+        authorization_category: authorizationCategory,
       },
       annotations: { ...CREATE },
     },
-    async ({ account_id, ad_set_id, instagram_media_id, instagram_account_id, page_id, name, call_to_action_type, link_url }) => {
+    async ({ account_id, ad_set_id, instagram_media_id, instagram_account_id, page_id, name, call_to_action_type, link_url, authorization_category }) => {
       const account = normalizeAccountId(account_id);
       const adSet = validateNumericId(ad_set_id, "ad_set_id");
       const media = validateNumericId(instagram_media_id, "instagram_media_id");
@@ -162,7 +163,11 @@ export function registerInstagramTools(server: McpServer): void {
       // the same one: an earlier call that went through is found by it before
       // anything is written, and a lost answer can be checked against it.
       const tag = `[boost ${createHash("sha256")
-        .update(JSON.stringify([account, adSet, media, igAccount, page ?? null, name ?? null, call_to_action_type ?? null, link_url ?? null]))
+        // The mark joins the tag only when given, so a boost made before it existed keeps its tag.
+        .update(JSON.stringify([
+          account, adSet, media, igAccount, page ?? null, name ?? null, call_to_action_type ?? null, link_url ?? null,
+          ...(authorization_category ? [authorization_category] : []),
+        ]))
         .digest("hex")
         .slice(0, 10)}]`;
       const lookFilter = `[{field: "name", operator: "CONTAIN", value: ${JSON.stringify(tag)}}]`;
@@ -211,6 +216,8 @@ export function registerInstagramTools(server: McpServer): void {
       };
       if (page) creative.object_id = page;
       if (call_to_action_type) creative.call_to_action = { type: call_to_action_type, value: link_url ? { link: link_url } : undefined };
+      // Meta reads the mark inside the creative; on the ad itself it is ignored (measured).
+      if (authorization_category) creative.authorization_category = authorization_category;
       const why = (err: unknown) => singleLine(err instanceof Error ? err.message : String(err), 300);
 
       let ad: { id: string };
@@ -258,6 +265,7 @@ export function registerInstagramTools(server: McpServer): void {
         content: [{
           type: "text",
           text: `Boosted Instagram post ${media}: ad ${ad.id} in ad set ${adSet}, PAUSED, ` +
+            (authorization_category ? `marked ${authorization_category} (social issues, elections or politics), ` : "") +
             (creativeId ? `with creative ${creativeId}. ` : "its creative could not be read back (ads_get_ad_details shows it). ") +
             "Do not call ads_boost_ig_post again for this post and ad set: Meta can take minutes to list the new ad, and a second call before then would make another. " +
             "Confirm with the human before activating it with ads_activate_entity.",

@@ -207,3 +207,50 @@ describe("classifyMetaError", () => {
     });
   });
 });
+
+// Meta's refusals for ads about social issues, elections or politics name the
+// rule, not who can fix it or how. Shapes seen live on 2026-12-16: 2446466 and
+// 2708042 as code 100 subcodes, and 2708008 inside the text of a 2909035.
+describe("political ads refusals", () => {
+  it("says a creative marked political is needed (2446466)", () => {
+    const err = classifyMetaError(makeError({ code: 100, error_subcode: 2446466 })).mcpError;
+    expect(err.code).toBe(ErrorCode.InvalidParams);
+    expect(err.message).toMatch(/new creative with authorization_category POLITICAL/);
+    expect(err.message).toMatch(/cannot be changed/);
+  });
+
+  it("says a Page admin has to authorize the ad account (2708042)", () => {
+    const err = classifyMetaError(makeError({ code: 100, error_subcode: 2708042 })).mcpError;
+    expect(err.message).toMatch(/Page admin/);
+  });
+
+  it.each([
+    ["as a subcode", makeError({ code: 100, error_subcode: 2708008 })],
+    ["inside the text of a special ad category error", makeError({
+      code: 100,
+      error_subcode: 2909035,
+      error_user_title: "Errores en categorías de anuncios especiales",
+      error_user_msg: "No tienes autorización para publicar anuncios sobre temas sociales, elecciones o política. (#2708008)",
+    })],
+  ])("says the token's person is not authorized (2708008) %s", (_label, error) => {
+    const err = classifyMetaError(error).mcpError;
+    expect(err.message).toMatch(/token of a person authorized/);
+    expect(err.message).toMatch(/ads_set_active_token/);
+  });
+
+  it("reads a code in the text only as a whole number", () => {
+    const err = classifyMetaError(makeError({ code: 100, error_subcode: 2909035, error_user_msg: "Invalid item #27080080" })).mcpError;
+    expect(err.message).not.toMatch(/Next step/);
+  });
+
+  it("goes by the subcode when the text names another code", () => {
+    const err = classifyMetaError(makeError({ code: 100, error_subcode: 2708042, error_user_msg: "See #2446466" })).mcpError;
+    expect(err.message).toMatch(/Page admin/);
+    expect(err.message).not.toMatch(/new creative/);
+  });
+
+  it("adds nothing to other refusals", () => {
+    const err = classifyMetaError(makeError({ code: 100, error_subcode: 2909035, error_user_msg: "Targeting not allowed" })).mcpError;
+    expect(err.message).not.toMatch(/authorized|authorization_category/);
+  });
+});

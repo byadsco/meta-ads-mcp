@@ -36,6 +36,13 @@ export const ADVANTAGE_CREATIVE_FEATURES = [
 
 export const FEATURE_NAME_PATTERN = /^[a-z0-9_]+$/;
 
+// The creative's mark for ads about social issues, elections or politics
+// (measured on v26.0, 2026-12-16): Meta takes NONE and these two, reads the
+// mark only on the creative (the ad's own authorization_category is ignored),
+// checks the Page's authorization when it is set (2708042), and refuses to
+// change it afterwards (1815573).
+export const AUTHORIZATION_CATEGORIES = ["POLITICAL", "POLITICAL_WITH_DIGITALLY_CREATED_MEDIA"] as const;
+
 // Meta deprecated it in v22.0 and rejects it in any form (subcode 3858504),
 // even though creatives built before then still report it.
 export const DEPRECATED_FEATURES = ["standard_enhancements"] as const;

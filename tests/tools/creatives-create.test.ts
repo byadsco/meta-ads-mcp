@@ -528,6 +528,72 @@ describe("ads_create_ad_creative dynamic creative, versions, music and site link
   });
 });
 
+// Meta checks the mark on the creative: in a political campaign an ad whose
+// creative is not marked is refused (subcode 2446466), and the mark cannot be
+// changed once the creative exists (subcode 1815573). Measured 2026-12-16.
+describe("ads_create_ad_creative authorization_category", () => {
+  beforeEach(() => {
+    setupTestToken();
+  });
+
+  afterEach(() => {
+    cleanupTestToken();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("marks a creative promoting an Instagram post as political", async () => {
+    stubCreateAndReadBack();
+
+    const result = await createHandler()({
+      ...EMPTY_INPUT, page_id: "6001", instagram_actor_id: "17841400000000001", source_instagram_media_id: "17900000000000001",
+      authorization_category: "POLITICAL",
+    }) as { content: Array<{ text: string }> };
+
+    expect(sentBody().authorization_category).toBe("POLITICAL");
+    expect(result.content[0].text).toContain("Social issues, elections or politics: POLITICAL");
+  });
+
+  it("marks a creative built from scratch with digitally created media", async () => {
+    stubCreateAndReadBack();
+
+    await createHandler()({
+      ...EMPTY_INPUT, page_id: "6001", image_hash: "h", link_url: "https://example.com/",
+      authorization_category: "POLITICAL_WITH_DIGITALLY_CREATED_MEDIA",
+    });
+
+    expect(sentBody().authorization_category).toBe("POLITICAL_WITH_DIGITALLY_CREATED_MEDIA");
+  });
+
+  it("sends no mark when none is asked for", async () => {
+    stubCreateAndReadBack();
+
+    const result = await createHandler()({ ...EMPTY_INPUT, page_id: "6001", image_hash: "h", link_url: "https://example.com/" }) as { content: Array<{ text: string }> };
+
+    expect(sentBody().authorization_category).toBeUndefined();
+    expect(result.content[0].text).not.toContain("Social issues");
+  });
+
+  it("takes only Meta's political values", () => {
+    const server = createMockMcpServer();
+    registerCreativeTools(server as never);
+    const shape = server._registeredTools.find((t) => t.name === "ads_create_ad_creative")!.schema as Record<string, z.ZodTypeAny>;
+
+    expect(shape.authorization_category.safeParse("POLITICAL").success).toBe(true);
+    expect(shape.authorization_category.safeParse("POLITICAL_WITH_DIGITALLY_CREATED_MEDIA").success).toBe(true);
+    expect(shape.authorization_category.safeParse("FOO").success).toBe(false);
+  });
+
+  it("points advanced_creative_fields' authorization_category at the parameter, before calling Meta", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+
+    await expect(createHandler()({
+      ...EMPTY_INPUT, page_id: "6001", image_hash: "h", advanced_creative_fields: { authorization_category: "POLITICAL" },
+    })).rejects.toThrow(/authorization_category parameter/);
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+  });
+});
+
 describe("ads_create_ad_creative advanced_creative_fields", () => {
   beforeEach(() => {
     setupTestToken();

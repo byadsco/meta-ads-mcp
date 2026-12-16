@@ -74,6 +74,7 @@ import {
   groupAdsByCreative,
   hasFeedContent,
   readCreativeForRebuild,
+  undeclaredPoliticalMark,
   repointGroup,
   type CreativeGroup,
   type FailedAd,
@@ -324,6 +325,9 @@ async function preparePostEdits(entries: Array<{ report: GroupReport; creative: 
       return refuse("post_edit_scan_incomplete", `creative ${creativeId}, used by an ad on this post, could not be read`);
     }
   }
+  // Pausing an ad does not lift this one, so it is named before the checks that pausing does.
+  const political = Object.values(creatives).map(undeclaredPoliticalMark).find(Boolean);
+  if (political) return refuse("post_edit_unsupported", political);
   // Active ads keep running on the temporary creative while the post is
   // edited, so it has to be a real copy of the ad.
   if (users.some((u) => u.status === "ACTIVE") && !hasServableTemporary({ users, creatives })) {

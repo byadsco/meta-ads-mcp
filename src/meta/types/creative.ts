@@ -43,6 +43,8 @@ export interface AdCreative {
   destination_spec?: Record<string, unknown>;
   wamo_whatsapp_identity_spec?: Record<string, unknown>;
   adlabels?: Array<{ id?: string; name?: string }>;
+  authorization_category?: string;
+  effective_authorization_category?: string;
 }
 
 /** Fields this server derives locally; they are stripped before hitting Meta. */

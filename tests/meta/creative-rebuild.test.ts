@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
+  CREATIVE_REBUILD_FIELDS,
   carryOverFields,
+  undeclaredPoliticalMark,
   cleanDegreesOfFreedomSpec,
   hasFeedContent,
   withInstagramIdentity,
@@ -32,6 +34,34 @@ describe("carryOverFields", () => {
       adlabels: JSON.stringify([{ id: "900" }, { name: "Only name" }]),
     });
     expect(warnings).toEqual([]);
+  });
+
+  // A replacement without it is created unmarked, and Meta refuses an unmarked
+  // creative in a political campaign (subcode 2446466, measured 2026-12-16).
+  it.each(["POLITICAL", "POLITICAL_WITH_DIGITALLY_CREATED_MEDIA"])("carries the %s mark onto the replacement", (mark) => {
+    expect(carryOverFields({ ...base, authorization_category: mark }).body.authorization_category).toBe(mark);
+  });
+
+  it.each([["NONE", "NONE"], ["absent", undefined]])("sends no mark when the source's is %s", (_label, mark) => {
+    expect(carryOverFields({ ...base, authorization_category: mark }).body).not.toHaveProperty("authorization_category");
+  });
+
+  it("reads the mark of the creative it rebuilds, declared and applied", () => {
+    expect(CREATIVE_REBUILD_FIELDS.split(",")).toEqual(expect.arrayContaining(["authorization_category", "effective_authorization_category"]));
+  });
+
+  // Carrying a mark only Meta applied would declare it for the advertiser;
+  // dropping it would lose it. Neither is the server's call.
+  it.each([["NONE"], [undefined]])("refuses to rebuild a creative Meta marks political but that declares %s", (declared) => {
+    const creative = { ...base, id: "4077", authorization_category: declared, effective_authorization_category: "POLITICAL" };
+    expect(undeclaredPoliticalMark(creative)).toMatch(/creative 4077 .*social issues, elections or politics/);
+    expect(() => carryOverFields(creative)).toThrow(/creative 4077/);
+  });
+
+  it("rebuilds a creative whose political mark is declared", () => {
+    const creative = { ...base, authorization_category: "POLITICAL", effective_authorization_category: "POLITICAL" };
+    expect(undeclaredPoliticalMark(creative)).toBeUndefined();
+    expect(carryOverFields(creative).body.authorization_category).toBe("POLITICAL");
   });
 
   it("drops the deprecated standard_enhancements and says so", () => {
