@@ -98,6 +98,17 @@ Route B (editing the post):
 - `GET /{id}?fields=effective_object_story_id` on an ad or a campaign answers `(#100) Tried accessing nonexisting field (effective_object_story_id)`, so that field tells a creative apart before a `DELETE`, which would remove whatever object the ID names.
 - Meta appends a date and a hash to the name of a creative made through the API (`<name> 2026-11-19-<32 hex>`).
 
+## Ads about social issues, elections or politics (measured 2026-12-16)
+
+- **Where the mark goes.** On the creative: `authorization_category` on `POST /act_{id}/adcreatives`, or inside the inline `creative` of `POST /act_{id}/ads`. Sent as a field of the ad itself (as Meta's adgroup reference shows), it was ignored: the ad was created with its creative read back as `NONE`.
+- **Values.** Meta takes `NONE`, `POLITICAL` and `POLITICAL_WITH_DIGITALLY_CREATED_MEDIA`; any other answers `(#100) authorization_category must be one of the following values`. Without it, the creative reads back `authorization_category: NONE`, or without the field.
+- **It cannot be changed.** `POST /{creative_id}` with another value answers subcode 1815573 ("specify name, status or ad labels"), and the creative keeps its mark.
+- **Ads Manager.** A creative made there with the box ticked reads back `authorization_category: POLITICAL` and `effective_authorization_category: POLITICAL`. No creative field names the "Paid for by" disclaimer.
+- **Refusals.**
+  - **2708042** "your ad account is not authorized to run ads about social issues, elections or politics for this Page" (code 100). It comes on the creative as soon as the mark is set, inline or not, and on the ad in a political campaign. A Page admin authorizes the ad account in the Page's settings.
+  - **2446466** on `POST /ads` in a campaign with `ISSUES_ELECTIONS_POLITICS`, when its creative is not marked, once the Page's authorization is in place.
+  - **2708008** "you have not been authorized to run ads about social issues, elections or politics" on ad set writes when the token's person has not confirmed their ID. It arrived inside the text of a subcode 2909035 ("special ad category errors").
+
 ## Copying a creative's destination and Advantage+ settings (measured 2026-11-19)
 
 - A creative can report its shop setting as `destination_spec: { native_commerce_experience: { product_browsing: { enroll_status: "OPT_OUT", action_metadata: { type: "DEFAULT_OFF" } } } }`. Sent back on a new creative, Meta answers `(#3) Application does not have the capability to make this API call`, with a system user token and with a user token of the same app.

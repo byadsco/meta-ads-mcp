@@ -5,6 +5,7 @@ import { metaApiClient } from "../meta/client.js";
 import { normalizeAccountId, validateMetaId } from "../utils/format.js";
 import { assertSafePublicUrl, UnsafeUrlError } from "../utils/url-guard.js";
 import {
+  authorizationCategory,
   ctaEnum,
   headlineOptions,
   MAX_HEADLINE_LENGTH,
@@ -145,6 +146,7 @@ export function registerBulkAdTools(server: McpServer): void {
           .optional()
           .describe("Advantage+ creative features to turn on for every ad, e.g. { \"text_optimizations\": \"OPT_IN\" }. Every feature is OPT_OUT unless listed."),
         multi_advertiser_ads: z.boolean().optional().describe("Let Meta show these ads alongside other advertisers' ads. Off unless true."),
+        authorization_category: authorizationCategory,
         link_url: z.string().min(1).optional().describe("Shared destination URL applied to every video without its own link_url"),
         call_to_action_type: ctaEnum.optional().describe("Shared CTA button applied to every video without its own CTA"),
         url_tags: z.string().optional().describe("Query params appended to clicked URLs (e.g. 'utm_source=meta&utm_medium=paid')"),
@@ -165,7 +167,7 @@ export function registerBulkAdTools(server: McpServer): void {
       account_id, ad_set_id, page_id, instagram_actor_id, videos,
       message, headline, description, primary_texts, headlines, descriptions,
       link_url, call_to_action_type, url_tags, advantage_creative, multi_advertiser_ads,
-      status, max_wait_seconds,
+      status, max_wait_seconds, authorization_category,
     }) => {
       const sharedCopy = {
         primary: resolveTextOptions(message, primary_texts, "message", "primary_texts"),
@@ -269,6 +271,7 @@ export function registerBulkAdTools(server: McpServer): void {
           };
           if (story.assetFeedSpec) creativeBody.asset_feed_spec = JSON.stringify(story.assetFeedSpec);
           if (normalizedUrlTags) creativeBody.url_tags = normalizedUrlTags;
+          if (authorization_category) creativeBody.authorization_category = authorization_category;
 
           const creative = await metaApiClient.postForm<{ id: string }>(
             `/${accountPath}/adcreatives`,

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  CREATIVE_REBUILD_FIELDS,
   carryOverFields,
   cleanDegreesOfFreedomSpec,
   hasFeedContent,
@@ -32,6 +33,20 @@ describe("carryOverFields", () => {
       adlabels: JSON.stringify([{ id: "900" }, { name: "Only name" }]),
     });
     expect(warnings).toEqual([]);
+  });
+
+  // A replacement without it is created unmarked, and Meta refuses an unmarked
+  // creative in a political campaign (subcode 2446466, measured 2026-12-16).
+  it.each(["POLITICAL", "POLITICAL_WITH_DIGITALLY_CREATED_MEDIA"])("carries the %s mark onto the replacement", (mark) => {
+    expect(carryOverFields({ ...base, authorization_category: mark }).body.authorization_category).toBe(mark);
+  });
+
+  it.each([["NONE", "NONE"], ["absent", undefined]])("sends no mark when the source's is %s", (_label, mark) => {
+    expect(carryOverFields({ ...base, authorization_category: mark }).body).not.toHaveProperty("authorization_category");
+  });
+
+  it("reads the mark of the creative it rebuilds", () => {
+    expect(CREATIVE_REBUILD_FIELDS.split(",")).toContain("authorization_category");
   });
 
   it("drops the deprecated standard_enhancements and says so", () => {

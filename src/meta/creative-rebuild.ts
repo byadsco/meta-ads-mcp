@@ -9,7 +9,7 @@ import type { Ad, AdCreative } from "./types/index.js";
 // The ad keeps its ID and history, and goes back through review.
 
 export const CREATIVE_REBUILD_FIELDS =
-  "id,name,object_story_spec,asset_feed_spec,effective_object_story_id,url_tags,instagram_user_id,source_instagram_media_id,effective_instagram_media_id,link_url,degrees_of_freedom_spec,destination_spec,wamo_whatsapp_identity_spec,call_to_action_type,adlabels,contextual_multi_ads,platform_customizations";
+  "id,name,object_story_spec,asset_feed_spec,effective_object_story_id,url_tags,instagram_user_id,source_instagram_media_id,effective_instagram_media_id,link_url,degrees_of_freedom_spec,destination_spec,wamo_whatsapp_identity_spec,call_to_action_type,adlabels,contextual_multi_ads,platform_customizations,authorization_category";
 
 // asset_feed_spec keys that hold ad content. A feed with none of them (some
 // carousels report only promotional_metadata) does not change what the ad
@@ -125,6 +125,9 @@ export function carryOverFields(creative: AdCreative): { body: Record<string, st
     .map((label) => (label.id ? { id: label.id } : label.name ? { name: label.name } : undefined))
     .filter((label): label is { id: string } | { name: string } => label !== undefined);
   if (adlabels.length > 0) body.adlabels = JSON.stringify(adlabels);
+  // A replacement left unmarked is refused in a political campaign (2446466).
+  const mark = creative.authorization_category;
+  if (mark && mark !== "NONE") body.authorization_category = mark;
 
   return { body, warnings };
 }

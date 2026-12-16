@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { registerInstagramTools, setBoostRecoveryWaitsForTests } from "../../src/tools/instagram.js";
 import { metaApiClient } from "../../src/meta/client.js";
 import { cleanupTestToken, createMockMcpServer, fetchCallSummary, mockFetchResponse, setupTestToken } from "../setup.js";
@@ -125,6 +126,34 @@ describe("ads_boost_ig_post", () => {
     expect(first).toBeDefined();
     expect(await tagOf({ name: "Spring boost" })).toBe(first);
     expect(await tagOf({ name: "Autumn boost" })).not.toBe(first);
+  });
+
+  // Meta reads the mark inside the inline creative of POST /act/ads (measured
+  // 2026-12-16: an unauthorized Page was refused with 2708042 there), and
+  // ignores it as a field of the ad itself.
+  it("marks the boost's creative as political, inside the inline creative", async () => {
+    stubMeta();
+
+    const text = await boost({ authorization_category: "POLITICAL" });
+
+    const ad = postBody(3);
+    expect(ad.get("authorization_category")).toBeNull();
+    expect(JSON.parse(ad.get("creative")!).authorization_category).toBe("POLITICAL");
+    expect(text).toContain("POLITICAL");
+  });
+
+  it("keeps the tag of a boost without the mark as it was, so earlier boosts are still found", async () => {
+    stubMeta();
+    await boost({ name: "Spring boost" });
+    const before = createHash("sha256")
+      .update(JSON.stringify(["act_123", "3001", "1784", "1780", null, "Spring boost", null, null]))
+      .digest("hex")
+      .slice(0, 10);
+    expect(postBody(3).get("name")).toBe(`Spring boost [boost ${before}]`);
+
+    stubMeta();
+    await boost({ name: "Spring boost", authorization_category: "POLITICAL" });
+    expect(postBody(3).get("name")).not.toContain(before);
   });
 
   it("reads every page of the lookup, so copies on the first page do not hide the original on a later one", async () => {

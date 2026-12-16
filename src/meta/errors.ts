@@ -46,6 +46,24 @@ const BUC_MESSAGES: Record<number, string> = {
   80014: "Catalog management",
 };
 
+// Refusals for ads about social issues, elections or politics, and what fixes
+// each one. Meta can send one as the subcode or inside the text of another
+// (2708008 came inside a 2909035 on 2026-12-16).
+const POLITICAL_NEXT_STEPS: Record<number, string> = {
+  2446466: "this campaign is about social issues, elections or politics, so its ads need a new creative with authorization_category POLITICAL (or POLITICAL_WITH_DIGITALLY_CREATED_MEDIA); an existing creative's mark cannot be changed.",
+  2708042: "a Page admin has to authorize this ad account for ads about social issues, elections or politics, in the Page's settings. The server cannot change it.",
+  2708008: "use the token of a person authorized for ads about social issues, elections or politics (ads_list_tokens, ads_set_active_token), or that person completes Meta's ID confirmation.",
+};
+
+function politicalNextStep(error: MetaApiError): string {
+  const text = [error.message, error.error_user_title, error.error_user_msg].join(" ");
+  for (const [code, step] of Object.entries(POLITICAL_NEXT_STEPS)) {
+    const n = Number(code);
+    if (error.error_subcode === n || error.code === n || text.includes(`#${code}`)) return ` Next step: ${step}`;
+  }
+  return "";
+}
+
 const SUBCODE_ABUSE = 1996;
 const SUBCODE_DATA_PER_CALL = 1487534;
 const SUBCODE_GLOBAL_INSIGHTS_RATE = 1504022;
@@ -66,7 +84,7 @@ export function classifyMetaError(error: MetaApiError): MetaErrorClassification 
     error_user_title ? `[${error_user_title}]` : "",
     error_user_msg ?? "",
   ].filter(Boolean).join(" ");
-  const detailSuffix = metaDetails ? ` — ${metaDetails}` : "";
+  const detailSuffix = (metaDetails ? ` — ${metaDetails}` : "") + politicalNextStep(error);
 
   // ─── Abuse signal (subcode 1996) ─────────────────────────────
   // "Inconsistent request volume detected" — this is how Meta flags
