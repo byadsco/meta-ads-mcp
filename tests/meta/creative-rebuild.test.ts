@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   CREATIVE_REBUILD_FIELDS,
   carryOverFields,
+  undeclaredPoliticalMark,
   cleanDegreesOfFreedomSpec,
   hasFeedContent,
   withInstagramIdentity,
@@ -49,17 +50,18 @@ describe("carryOverFields", () => {
     expect(CREATIVE_REBUILD_FIELDS.split(",")).toEqual(expect.arrayContaining(["authorization_category", "effective_authorization_category"]));
   });
 
-  // Only outside a political campaign, where Meta refuses an undeclared creative
-  // (2446466): declaring it for the advertiser would change what they disclose.
-  it.each([["NONE"], [undefined]])("keeps the declared mark (%s) when Meta applies a political one, and says so", (declared) => {
-    const { body, warnings } = carryOverFields({ ...base, authorization_category: declared, effective_authorization_category: "POLITICAL" });
-    expect(body).not.toHaveProperty("authorization_category");
-    expect(warnings.join(" ")).toMatch(/Meta treats this ad as about social issues, elections or politics/);
+  // Carrying a mark only Meta applied would declare it for the advertiser;
+  // dropping it would lose it. Neither is the server's call.
+  it.each([["NONE"], [undefined]])("refuses to rebuild a creative Meta marks political but that declares %s", (declared) => {
+    const creative = { ...base, id: "4077", authorization_category: declared, effective_authorization_category: "POLITICAL" };
+    expect(undeclaredPoliticalMark(creative)).toMatch(/creative 4077 .*social issues, elections or politics/);
+    expect(() => carryOverFields(creative)).toThrow(/creative 4077/);
   });
 
-  it("says nothing when the declared mark is carried", () => {
-    const { warnings } = carryOverFields({ ...base, authorization_category: "POLITICAL", effective_authorization_category: "POLITICAL" });
-    expect(warnings.join(" ")).not.toMatch(/social issues/);
+  it("rebuilds a creative whose political mark is declared", () => {
+    const creative = { ...base, authorization_category: "POLITICAL", effective_authorization_category: "POLITICAL" };
+    expect(undeclaredPoliticalMark(creative)).toBeUndefined();
+    expect(carryOverFields(creative).body.authorization_category).toBe("POLITICAL");
   });
 
   it("drops the deprecated standard_enhancements and says so", () => {

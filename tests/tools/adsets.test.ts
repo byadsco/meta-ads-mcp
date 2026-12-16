@@ -347,6 +347,36 @@ describe("registerAdSetTools", () => {
       expect(adcreativePosts).toHaveLength(0);
     });
 
+    it("copies but does not rebuild a creative Meta marks political that does not declare it", async () => {
+      const server = createMockMcpServer();
+      registerAdSetTools(server as never);
+      vi.stubGlobal("fetch", vi.fn()
+        .mockResolvedValueOnce(mockFetchResponse(sourceAdSet()))
+        .mockResolvedValueOnce(mockFetchResponse(oneAd()))
+        .mockResolvedValueOnce(mockFetchResponse({
+          id: "4001", name: "C1", effective_authorization_category: "POLITICAL",
+          object_story_spec: { page_id: "6001", link_data: { link: "https://x.com/" } },
+        }))
+        .mockResolvedValueOnce(mockFetchResponse({ id: "20001" }))
+        .mockResolvedValueOnce(mockFetchResponse({ copied_ad_id: "30001" }))
+        .mockResolvedValueOnce(mockFetchResponse({ success: true })));
+
+      const result = await server._registeredTools[2].handler({
+        account_id: "act_123",
+        source_ad_set_id: "2099",
+        target_ad_set: { name: "Target", geo_override: { countries: ["CO"] }, status: "PAUSED" },
+        creative_overrides: [{ source_ad_id: "3001", headline: "New" }],
+        dry_run: false,
+        idempotency_key: "k-political-1",
+      }) as { content: Array<{ type: string; text: string }> };
+
+      const payload = JSON.parse(result.content[1].text) as { created_ads: Array<{ id?: string }>; created_creatives: unknown[]; warnings: string[] };
+      expect(payload.created_ads[0]?.id).toBe("30001");
+      expect(payload.created_creatives).toHaveLength(0);
+      expect(payload.warnings.join(" ")).toMatch(/creative 4001 .*politics/);
+      expect(vi.mocked(fetch).mock.calls.filter((c) => new URL(c[0] as string).pathname.endsWith("/adcreatives"))).toHaveLength(0);
+    });
+
     it("applies an override by swapping a patched creative onto the copied ad", async () => {
       const server = createMockMcpServer();
       registerAdSetTools(server as never);

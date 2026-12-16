@@ -985,6 +985,15 @@ describe("ads_update_ad_content — editing the post (allow_post_edit)", () => {
     expect(result.content[0].text).toMatch(/image_background_gen from creative 4005.*catalog/);
   });
 
+  it("refuses a post edit when a creative on the post is marked political by Meta only", async () => {
+    routeFetch({ ...OBJECTS, 4005: { ...REUSE, effective_authorization_category: "POLITICAL" } });
+
+    const result = await tool().handler(ARGS) as ToolResult;
+
+    expect(JSON.parse(result.content[1].text).plans[0]).toMatchObject({ blocking: true, reason_code: "post_edit_unsupported" });
+    expect(result.content[0].text).toMatch(/creative 4005 .*politics/);
+  });
+
   it("refuses when an active ad would run on a temporary creative that is not a copy of the ad", async () => {
     // A promoted post: no creative on it created it, so there is nothing to copy.
     const promoted = { id: "4005", name: "Promoted", effective_object_story_id: "6001_888", body: "Texto" };

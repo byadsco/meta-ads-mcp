@@ -13,7 +13,7 @@ import { READ, CREATE, UPDATE, DELETE, WRITE_WARNING } from "./_register.js";
 import { getCloneBundleStore, STALE_IN_PROGRESS_MS } from "../store/clone-bundle-store.js";
 import { adaptCopiedTargetingForCreate } from "../meta/targeting-compat.js";
 import { ctaEnum } from "./creatives.js";
-import { carryOverFields, withInstagramIdentity } from "../meta/creative-rebuild.js";
+import { carryOverFields, undeclaredPoliticalMark, withInstagramIdentity } from "../meta/creative-rebuild.js";
 
 const statusEnum = z.enum(["ACTIVE", "PAUSED", "DELETED", "ARCHIVED"]);
 
@@ -210,12 +210,15 @@ function classifyOverride(
   sourceCreative: AdCreative | undefined,
 ): OverrideStrategy {
   if (!override) return "copy";
+  if (sourceCreative && undeclaredPoliticalMark(sourceCreative)) return "warn_override_ignored";
   if (sourceCreative?.asset_feed_spec) return "warn_override_ignored";
   if (!asRecord(sourceCreative?.object_story_spec)) return "warn_override_ignored";
   return "swap";
 }
 
 function describeIgnoredOverrideReason(sourceCreative: AdCreative | undefined): string {
+  const political = sourceCreative && undeclaredPoliticalMark(sourceCreative);
+  if (political) return political;
   if (sourceCreative?.asset_feed_spec) return "dynamic asset_feed_spec creative";
   if (!sourceCreative) return "source ad has no readable creative";
   return "creative has no patchable object_story_spec";

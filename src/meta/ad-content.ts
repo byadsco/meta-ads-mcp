@@ -1,5 +1,5 @@
 import { MAX_HEADLINE_LENGTH } from "./creative-spec.js";
-import { asRecord, carryOverFields, hasFeedContent, resolveInstagramUserId, withInstagramIdentity } from "./creative-rebuild.js";
+import { asRecord, carryOverFields, hasFeedContent, resolveInstagramUserId, undeclaredPoliticalMark, withInstagramIdentity } from "./creative-rebuild.js";
 import { effectiveLinkUrl } from "./effective-link.js";
 import type { AdCreative } from "./types/index.js";
 
@@ -104,6 +104,8 @@ function str(value: unknown): string[] {
 // Where the creative keeps its copy, and what it is. Undefined when this
 // editor cannot place copy in it (carousels, dynamic creative feeds, ...).
 export function readCopy(creative: AdCreative): { source: CopySource; copy: Copy } | { unsupported: string } {
+  const political = undeclaredPoliticalMark(creative);
+  if (political) return { unsupported: political };
   const feed = asRecord(creative.asset_feed_spec);
   const spec = asRecord(creative.object_story_spec);
   if (feed && Object.keys(feed).some((key) => key !== "promotional_metadata")) {

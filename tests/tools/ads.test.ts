@@ -749,6 +749,22 @@ describe("registerAdTools", () => {
       expect(report.updated.map((u) => u.ad_id)).toEqual(["3002"]);
     });
 
+    it("skips, before any write, a creative Meta marks political that does not declare it", async () => {
+      const server = createMockMcpServer();
+      registerAdTools(server as never);
+      vi.stubGlobal("fetch", vi.fn()
+        .mockResolvedValueOnce(mockFetchResponse(adResponse({ id: "3001", creative: { id: "4001" } })))
+        .mockResolvedValueOnce(mockFetchResponse(specCreative({ id: "4001", effective_authorization_category: "POLITICAL" }))));
+
+      const result = await server._registeredTools[UPDATE_URL_TAGS].handler({
+        ad_ids: ["3001"], url_tags: "utm_source=meta", dry_run: false,
+      }) as ToolResult;
+
+      const report = JSON.parse(result.content[1].text) as { skipped: Array<{ ad_id: string; reason: string }> };
+      expect(report.skipped).toEqual([{ ad_id: "3001", reason: expect.stringMatching(/creative 4001 .*politics/) }]);
+      expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+    });
+
     it("reports ads without a creative as failed without aborting", async () => {
       const server = createMockMcpServer();
       registerAdTools(server as never);

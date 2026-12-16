@@ -74,6 +74,7 @@ import {
   groupAdsByCreative,
   hasFeedContent,
   readCreativeForRebuild,
+  undeclaredPoliticalMark,
   repointGroup,
   type CreativeGroup,
   type FailedAd,
@@ -334,6 +335,8 @@ async function preparePostEdits(entries: Array<{ report: GroupReport; creative: 
   if (users.some((u) => u.status === "ACTIVE" && hasFeedContent(creatives[u.creative_id]))) {
     return refuse("post_edit_active_text_options", "an active ad on this post has several text options, and its temporary copy could not show exactly what it shows while the post is edited. Pause it first, or use allow_new_post");
   }
+  const political = Object.values(creatives).map(undeclaredPoliticalMark).find(Boolean);
+  if (political) return refuse("post_edit_unsupported", political);
   const scope: PostScope = { account_id: accountId, post, users, creatives };
   // Every ad on the post moves to a temporary copy of its creative, and stays
   // there if it cannot move back, so what a copy cannot carry is shown too.

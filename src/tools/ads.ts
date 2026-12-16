@@ -17,6 +17,7 @@ import {
   groupAdsByCreative,
   hasFeedContent,
   readCreativeForRebuild,
+  undeclaredPoliticalMark,
   repointGroup,
   resolveInstagramUserId,
   withInstagramIdentity,
@@ -48,6 +49,8 @@ interface SkippedAd {
 // reuse its post without freezing its headlines, so it is rebuilt from its
 // spec and feed, which creates a new post: only on request.
 function planRebuild(creative: AdCreative, allowNewPost: boolean): RebuildStrategy | { reason: string } {
+  const political = undeclaredPoliticalMark(creative);
+  if (political) return { reason: political };
   if (hasFeedContent(creative)) {
     if (!asRecord(creative.object_story_spec)) {
       return { reason: "creative has an asset_feed_spec but no object_story_spec to rebuild it with" };

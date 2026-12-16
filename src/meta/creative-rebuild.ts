@@ -70,7 +70,22 @@ export function cleanDegreesOfFreedomSpec(
 
 // Fields that live beside the story/spec rather than inside it, carried onto
 // every replacement so a rebuild changes only what was asked.
+// A mark only Meta applied (effective_authorization_category) cannot go on a
+// replacement: carrying it declares it for the advertiser, and dropping it loses
+// it. A political campaign never holds such a creative: Meta refuses an
+// undeclared one there (2446466).
+export function undeclaredPoliticalMark(creative: AdCreative): string | undefined {
+  const declared = creative.authorization_category;
+  const applied = creative.effective_authorization_category;
+  if ((declared && declared !== "NONE") || !applied || applied === "NONE") return undefined;
+  return `Meta treats creative ${creative.id} as about social issues, elections or politics (${applied}), but it does not declare it, ` +
+    "so it is not rebuilt: a copy would either drop the mark or declare it for the advertiser. " +
+    "Make a new creative with authorization_category if the ad is political, and put it on the ad.";
+}
+
 export function carryOverFields(creative: AdCreative): { body: Record<string, string>; warnings: string[] } {
+  const political = undeclaredPoliticalMark(creative);
+  if (political) throw new Error(political);
   const body: Record<string, string> = {};
   const warnings: string[] = [];
 
@@ -126,17 +141,8 @@ export function carryOverFields(creative: AdCreative): { body: Record<string, st
     .filter((label): label is { id: string } | { name: string } => label !== undefined);
   if (adlabels.length > 0) body.adlabels = JSON.stringify(adlabels);
   // A replacement left unmarked is refused in a political campaign (2446466).
-  // A mark only Meta applied is not declared for the advertiser: that changes
-  // what they disclose, and a political campaign never holds such a creative.
   const mark = creative.authorization_category;
-  const applied = creative.effective_authorization_category;
   if (mark && mark !== "NONE") body.authorization_category = mark;
-  else if (applied && applied !== "NONE") {
-    warnings.push(
-      `Meta treats this ad as about social issues, elections or politics (${applied}), but its creative does not declare it, ` +
-        "so the replacement does not either. To declare it, make a new creative with authorization_category.",
-    );
-  }
 
   return { body, warnings };
 }
