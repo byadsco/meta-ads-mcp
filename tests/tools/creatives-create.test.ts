@@ -579,10 +579,28 @@ describe("ads_create_ad_creative profile_visit", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("refuses a username Meta returns that cannot go in a link", async () => {
-    stubProfile({ username: "brand/../x", ig_id: 230 });
-    await expect(createHandler()({ ...IG_POST, profile_visit: true })).rejects.toThrow(/username/);
+  // Both values go into the buttons' links.
+  it.each([
+    ["a username with a path", { username: "brand/../x", ig_id: 230 }],
+    ["a username of dots only", { username: "..", ig_id: 230 }],
+    ["no username", { ig_id: 230 }],
+    ["an ig_id that is not a number", { username: "brand.ig", ig_id: "bad" }],
+    ["an ig_id past the precision of a number", { username: "brand.ig", ig_id: 2 ** 53 }],
+    ["no ig_id", { username: "brand.ig" }],
+  ])("refuses %s from Meta, before writing", async (_label, profile) => {
+    stubProfile(profile);
+    await expect(createHandler()({ ...IG_POST, profile_visit: true })).rejects.toThrow(/Instagram account 1780/);
     expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
+
+  it.each([
+    ["page_id", { page_id: "act_123" }],
+    ["instagram_actor_id", { instagram_actor_id: "1780_1" }],
+    ["source_instagram_media_id", { source_instagram_media_id: "abc" }],
+  ])("takes only a numeric %s, before calling Meta", async (field, change) => {
+    vi.stubGlobal("fetch", vi.fn());
+    await expect(createHandler()({ ...IG_POST, ...change, profile_visit: true })).rejects.toThrow(new RegExp(`${field}: must be numeric`));
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("takes the profile buttons as call_to_action_type", () => {

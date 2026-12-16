@@ -18,6 +18,7 @@ interface Stub {
   /** Pages of the tag lookup before the write, as name suffixes after the tag ("" is the tag itself); next = Meta says there is more. */
   lookupPages?: Array<{ suffixes: string[]; next: boolean }>;
   destinationType?: string;
+  profile?: Record<string, unknown>;
 }
 
 const refusal = () => mockFetchResponse({ error: { code: 100, type: "OAuthException", message: "Invalid parameter", error_user_msg: "This post cannot run in this ad set" } }, { status: 400 });
@@ -25,7 +26,7 @@ const refusal = () => mockFetchResponse({ error: { code: 100, type: "OAuthExcept
 // Measured on v26.0: one POST /act/ads with the creative spec inline makes
 // the ad and its creative from the post, so there is a single write.
 function stubMeta(options: Stub = {}) {
-  const { adSetAccount = "123", ad = "ok", creativeRead = "ok", taggedBefore = false, taggedAfter = false, lookupPages, destinationType } = options;
+  const { adSetAccount = "123", ad = "ok", creativeRead = "ok", taggedBefore = false, taggedAfter = false, lookupPages, destinationType, profile = { username: "brand.ig", ig_id: 230 } } = options;
   let lookups = 0;
   const eligibility = "eligibility" in options ? options.eligibility : { eligible_to_boost: true };
   let posted = false;
@@ -55,7 +56,7 @@ function stubMeta(options: Stub = {}) {
     if (/\/3001$/.test(path)) {
       return mockFetchResponse({ id: "3001", account_id: adSetAccount, destination_type: destinationType, promoted_object: { page_id: "6001", instagram_actor_id: "1780" } });
     }
-    if (/\/1780$/.test(path)) return mockFetchResponse({ id: "1780", username: "brand.ig", ig_id: 230 });
+    if (/\/1780$/.test(path)) return mockFetchResponse({ id: "1780", ...profile });
     if (/\/1784$/.test(path)) {
       return mockFetchResponse({ id: "1784", media_type: "IMAGE", media_product_type: "FEED", ...(eligibility === undefined ? {} : { boost_eligibility_info: eligibility }) });
     }
@@ -163,6 +164,12 @@ describe("ads_boost_ig_post", () => {
       optimization_type: "UNIFIED_PROFILE_VISIT_DESTINATION",
     });
     expect(creative).not.toHaveProperty("call_to_action");
+  });
+
+  it("refuses an Instagram account whose profile cannot be linked, before writing", async () => {
+    stubMeta({ destinationType: "INSTAGRAM_PROFILE_AND_FACEBOOK_PAGE", profile: { username: "..", ig_id: 230 } });
+    await expect(boost()).rejects.toThrow(/Instagram account 1780/);
+    expect(posts()).toEqual([]);
   });
 
   it("refuses a button of its own in a profile visit ad set, before writing", async () => {

@@ -125,7 +125,7 @@ A WhatsApp ad needs a WhatsApp number connected to the Page to deliver: Meta acc
 
 "Use this reel to bring people to our profile."
 
-1. **The ad set** sends people to the profiles: `destination_type: INSTAGRAM_PROFILE_AND_FACEBOOK_PAGE`, `optimization_goal: PROFILE_VISIT`, `promoted_object: { page_id }`. The Page needs its Instagram account connected.
+1. **The ad set** sends people to the profiles: `destination_type: INSTAGRAM_PROFILE_AND_FACEBOOK_PAGE`, `optimization_goal: PROFILE_VISIT`, `promoted_object: { page_id, instagram_actor_id }`, as an ad set made in Ads Manager reads. Meta says the Page needs its Instagram account connected.
 2. **The creative.** Choose one:
    - `ads_create_ad_creative` with `source_instagram_media_id`, `page_id`, `instagram_actor_id` and `profile_visit: true`, then `ads_create_ad`, paused. Leave out `call_to_action_type`: the server adds the Instagram profile and Facebook Page buttons Meta requires there.
    - `ads_boost_ig_post`, which adds them by itself in such an ad set.

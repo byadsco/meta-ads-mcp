@@ -42,16 +42,20 @@ export const ctaEnum = z.enum(CTA_TYPES);
 // made apart and inline in POST /ads.
 export async function profileVisitFeed(pageId: string, instagramUserId: string): Promise<Record<string, unknown>> {
   const profile = await metaApiClient.get<{ username?: string; ig_id?: number | string }>(`/${instagramUserId}`, { fields: "username,ig_id" });
-  const username = profile.username;
-  if (!username || !/^[A-Za-z0-9._]{1,30}$/.test(username)) {
-    throw new Error(`Meta did not return a usable username for Instagram account ${instagramUserId}, which the profile button links to.`);
+  // Both go into the buttons' links: a username of dots would point at Instagram's home,
+  // and an id past 2^53 has already lost digits when the JSON was read.
+  const username = typeof profile.username === "string" && /^(?!\.+$)[A-Za-z0-9._]{1,30}$/.test(profile.username) ? profile.username : undefined;
+  const legacyId = typeof profile.ig_id === "number"
+    ? (Number.isSafeInteger(profile.ig_id) && profile.ig_id > 0 ? String(profile.ig_id) : undefined)
+    : (typeof profile.ig_id === "string" && /^\d{1,20}$/.test(profile.ig_id) ? profile.ig_id : undefined);
+  if (!username || !legacyId) {
+    throw new Error(`Meta did not return a usable username and ig_id for Instagram account ${instagramUserId}, which the profile buttons link to; nothing was created.`);
   }
-  const legacyId = /^\d{1,20}$/.test(String(profile.ig_id ?? "")) ? String(profile.ig_id) : undefined;
   return {
     call_to_actions: [
       {
         type: "VIEW_INSTAGRAM_PROFILE",
-        value: { link: `http://instagram.com/${username}`, ...(legacyId ? { app_link: `instagram://user?username=${username}&userid=${legacyId}` } : {}) },
+        value: { link: `http://instagram.com/${username}`, app_link: `instagram://user?username=${username}&userid=${legacyId}` },
       },
       { type: "VISIT_PROFILE", value: { link: `http://fb.com/${pageId}` } },
     ],
@@ -572,6 +576,10 @@ export function registerCreativeTools(server: McpServer): void {
         ].filter(Boolean);
         if (missing.length > 0) throw new Error(`profile_visit needs ${missing.join(", ")}: it promotes an Instagram post and links the buttons to that account and Page.`);
         if (call_to_action_type) throw new Error("profile_visit sets the profile buttons itself: leave out call_to_action_type.");
+        // The Page goes into a link, so a composite or account id is refused here.
+        validateNumericId(page_id as string, "page_id");
+        validateNumericId(instagram_actor_id as string, "instagram_actor_id");
+        validateNumericId(source_instagram_media_id as string, "source_instagram_media_id");
       }
       const advanced = advancedFields(advanced_creative_fields);
       if (site_links && advantage_creative?.site_extensions === "OPT_OUT") {
