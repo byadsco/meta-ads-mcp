@@ -88,7 +88,7 @@ describe("registerCreativeTools", () => {
       expect(result.content[0].text).not.toContain("Social issues");
     });
 
-    // Meta can apply the mark to a creative declared NONE, after its review.
+    // Meta reports the declared and the applied mark as separate fields.
     it("shows the political mark the creative declares and the one Meta applies", async () => {
       const server = createMockMcpServer();
       registerCreativeTools(server as never);

@@ -238,6 +238,17 @@ describe("political ads refusals", () => {
     expect(err.message).toMatch(/ads_set_active_token/);
   });
 
+  it("reads a code in the text only as a whole number", () => {
+    const err = classifyMetaError(makeError({ code: 100, error_subcode: 2909035, error_user_msg: "Invalid item #27080080" })).mcpError;
+    expect(err.message).not.toMatch(/Next step/);
+  });
+
+  it("goes by the subcode when the text names another code", () => {
+    const err = classifyMetaError(makeError({ code: 100, error_subcode: 2708042, error_user_msg: "See #2446466" })).mcpError;
+    expect(err.message).toMatch(/Page admin/);
+    expect(err.message).not.toMatch(/new creative/);
+  });
+
   it("adds nothing to other refusals", () => {
     const err = classifyMetaError(makeError({ code: 100, error_subcode: 2909035, error_user_msg: "Targeting not allowed" })).mcpError;
     expect(err.message).not.toMatch(/authorized|authorization_category/);

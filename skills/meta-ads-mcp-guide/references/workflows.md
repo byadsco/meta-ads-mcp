@@ -126,13 +126,13 @@ A WhatsApp ad needs a WhatsApp number connected to the Page to deliver: Meta acc
 "Run these reels for the candidate." "Promote this post about the referendum."
 
 1. **Authorization, in Meta, before anything else.** The person whose token is used confirms their ID with Meta, and a Page admin authorizes the ad account for the Page in the Page's settings. The server cannot do either. Meta's refusals name which one is missing: 2708008 is the person (`ads_list_tokens` and `ads_set_active_token` switch to an authorized person's token), 2708042 is the Page.
-2. **The campaign.** `ads_create_campaign` with `special_ad_categories: ["ISSUES_ELECTIONS_POLITICS"]` and `special_ad_category_country` (e.g. `["CO"]`). The category cannot be changed later. Meta no longer allows these ads in the EU.
+2. **The campaign.** `ads_create_campaign` with `special_ad_categories: ["ISSUES_ELECTIONS_POLITICS"]` and `special_ad_category_country` (e.g. `["CO"]`). Meta's policy since October 2025 is not to run these ads in the EU.
 3. **The creative, marked.** Ask the person whether the media was digitally created or altered to look real, then:
    - an Instagram post: `ads_boost_ig_post` with `authorization_category`, or `ads_create_ad_creative` with `source_instagram_media_id` and `authorization_category`, then `ads_create_ad`;
    - new media: `ads_create_ad_creative` (or `ads_bulk_create_video_ads`) with `authorization_category`.
 
    Use `POLITICAL`, or `POLITICAL_WITH_DIGITALLY_CREATED_MEDIA` for altered media. The mark cannot be changed: a creative made without it is replaced by a new one, never edited. Meta refuses an unmarked ad in this campaign with 2446466.
-4. **Before activating.** The "Paid for by" disclaimer is not set through the API: the person checks it on each ad in Ads Manager. Meta's review of these ads can take longer than usual.
+4. **Before activating.** The "Paid for by" disclaimer is not set through the API: the person checks it on each ad in Ads Manager.
 
 ## Changing the copy of a live ad
 

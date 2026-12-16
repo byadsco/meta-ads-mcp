@@ -45,8 +45,21 @@ describe("carryOverFields", () => {
     expect(carryOverFields({ ...base, authorization_category: mark }).body).not.toHaveProperty("authorization_category");
   });
 
-  it("reads the mark of the creative it rebuilds", () => {
-    expect(CREATIVE_REBUILD_FIELDS.split(",")).toContain("authorization_category");
+  it("reads the mark of the creative it rebuilds, declared and applied", () => {
+    expect(CREATIVE_REBUILD_FIELDS.split(",")).toEqual(expect.arrayContaining(["authorization_category", "effective_authorization_category"]));
+  });
+
+  // Only outside a political campaign, where Meta refuses an undeclared creative
+  // (2446466): declaring it for the advertiser would change what they disclose.
+  it.each([["NONE"], [undefined]])("keeps the declared mark (%s) when Meta applies a political one, and says so", (declared) => {
+    const { body, warnings } = carryOverFields({ ...base, authorization_category: declared, effective_authorization_category: "POLITICAL" });
+    expect(body).not.toHaveProperty("authorization_category");
+    expect(warnings.join(" ")).toMatch(/Meta treats this ad as about social issues, elections or politics/);
+  });
+
+  it("says nothing when the declared mark is carried", () => {
+    const { warnings } = carryOverFields({ ...base, authorization_category: "POLITICAL", effective_authorization_category: "POLITICAL" });
+    expect(warnings.join(" ")).not.toMatch(/social issues/);
   });
 
   it("drops the deprecated standard_enhancements and says so", () => {

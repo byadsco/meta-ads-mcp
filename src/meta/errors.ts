@@ -57,11 +57,9 @@ const POLITICAL_NEXT_STEPS: Record<number, string> = {
 
 function politicalNextStep(error: MetaApiError): string {
   const text = [error.message, error.error_user_title, error.error_user_msg].join(" ");
-  for (const [code, step] of Object.entries(POLITICAL_NEXT_STEPS)) {
-    const n = Number(code);
-    if (error.error_subcode === n || error.code === n || text.includes(`#${code}`)) return ` Next step: ${step}`;
-  }
-  return "";
+  const named = [...text.matchAll(/#(\d+)/g)].map((match) => Number(match[1]));
+  const step = [error.error_subcode, error.code, ...named].map((code) => (code ? POLITICAL_NEXT_STEPS[code] : undefined)).find(Boolean);
+  return step ? ` Next step: ${step}` : "";
 }
 
 const SUBCODE_ABUSE = 1996;
