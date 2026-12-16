@@ -994,6 +994,23 @@ describe("ads_update_ad_content — editing the post (allow_post_edit)", () => {
     expect(result.content[0].text).toMatch(/creative 4005 .*politics/);
   });
 
+  it("names the political mark first when an active ad on the post would also be refused for its text options", async () => {
+    const withOptions = {
+      ...REUSE, effective_authorization_category: "POLITICAL",
+      asset_feed_spec: { bodies: [{ text: "A" }, { text: "B" }], titles: [{ text: "T1" }, { text: "T2" }], optimization_type: "DEGREES_OF_FREEDOM" },
+    };
+    const scan = { data: [
+      { id: "3001", status: "PAUSED", creative: { id: "4002", effective_object_story_id: "6001_888" } },
+      { id: "3005", status: "ACTIVE", creative: { id: "4005", effective_object_story_id: "6001_888" } },
+    ] };
+    routeFetch({ ...OBJECTS, 4005: withOptions, ads: scan });
+
+    const result = await tool().handler(ARGS) as ToolResult;
+
+    expect(JSON.parse(result.content[1].text).plans[0]).toMatchObject({ blocking: true, reason_code: "post_edit_unsupported" });
+    expect(result.content[0].text).toMatch(/creative 4005 .*politics/);
+  });
+
   it("refuses when an active ad would run on a temporary creative that is not a copy of the ad", async () => {
     // A promoted post: no creative on it created it, so there is nothing to copy.
     const promoted = { id: "4005", name: "Promoted", effective_object_story_id: "6001_888", body: "Texto" };

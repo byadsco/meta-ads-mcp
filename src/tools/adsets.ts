@@ -587,7 +587,7 @@ export function registerAdSetTools(server: McpServer): void {
           content: [
             {
               type: "text",
-              text: `Dry run ready: ${target_ad_set.name}\nSource ads to copy: ${adPlans.length}\nWith overrides (swap): ${adPlans.filter((p) => p.strategy === "swap").length}\nOverrides ignored (dynamic): ${adPlans.filter((p) => p.strategy === "warn_override_ignored").length}`,
+              text: `Dry run ready: ${target_ad_set.name}\nSource ads to copy: ${adPlans.length}\nWith overrides (swap): ${adPlans.filter((p) => p.strategy === "swap").length}\nOverrides ignored: ${adPlans.filter((p) => p.strategy === "warn_override_ignored").length}`,
             },
             { type: "text", text: JSON.stringify(result, null, 2) },
           ],

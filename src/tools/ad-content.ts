@@ -325,6 +325,9 @@ async function preparePostEdits(entries: Array<{ report: GroupReport; creative: 
       return refuse("post_edit_scan_incomplete", `creative ${creativeId}, used by an ad on this post, could not be read`);
     }
   }
+  // Pausing an ad does not lift this one, so it is named before the checks that pausing does.
+  const political = Object.values(creatives).map(undeclaredPoliticalMark).find(Boolean);
+  if (political) return refuse("post_edit_unsupported", political);
   // Active ads keep running on the temporary creative while the post is
   // edited, so it has to be a real copy of the ad.
   if (users.some((u) => u.status === "ACTIVE") && !hasServableTemporary({ users, creatives })) {
@@ -335,8 +338,6 @@ async function preparePostEdits(entries: Array<{ report: GroupReport; creative: 
   if (users.some((u) => u.status === "ACTIVE" && hasFeedContent(creatives[u.creative_id]))) {
     return refuse("post_edit_active_text_options", "an active ad on this post has several text options, and its temporary copy could not show exactly what it shows while the post is edited. Pause it first, or use allow_new_post");
   }
-  const political = Object.values(creatives).map(undeclaredPoliticalMark).find(Boolean);
-  if (political) return refuse("post_edit_unsupported", political);
   const scope: PostScope = { account_id: accountId, post, users, creatives };
   // Every ad on the post moves to a temporary copy of its creative, and stays
   // there if it cannot move back, so what a copy cannot carry is shown too.
