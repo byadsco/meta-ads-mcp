@@ -36,6 +36,29 @@ import { effectiveLinkUrl } from "../meta/effective-link.js";
 
 export const ctaEnum = z.enum(CTA_TYPES);
 
+// An ad set with destination INSTAGRAM_PROFILE_AND_FACEBOOK_PAGE needs both
+// profile buttons in the creative; without them Meta asks for a website URL
+// (2061015). Measured 2026-12-16 on a creative promoting an Instagram reel,
+// made apart and inline in POST /ads.
+export async function profileVisitFeed(pageId: string, instagramUserId: string): Promise<Record<string, unknown>> {
+  const profile = await metaApiClient.get<{ username?: string; ig_id?: number | string }>(`/${instagramUserId}`, { fields: "username,ig_id" });
+  const username = profile.username;
+  if (!username || !/^[A-Za-z0-9._]{1,30}$/.test(username)) {
+    throw new Error(`Meta did not return a usable username for Instagram account ${instagramUserId}, which the profile button links to.`);
+  }
+  const legacyId = /^\d{1,20}$/.test(String(profile.ig_id ?? "")) ? String(profile.ig_id) : undefined;
+  return {
+    call_to_actions: [
+      {
+        type: "VIEW_INSTAGRAM_PROFILE",
+        value: { link: `http://instagram.com/${username}`, ...(legacyId ? { app_link: `instagram://user?username=${username}&userid=${legacyId}` } : {}) },
+      },
+      { type: "VISIT_PROFILE", value: { link: `http://fb.com/${pageId}` } },
+    ],
+    optimization_type: "UNIFIED_PROFILE_VISIT_DESTINATION",
+  };
+}
+
 export const authorizationCategory = z.enum(AUTHORIZATION_CATEGORIES).optional().describe(
   "Mark the ad as about social issues, elections or politics, like Ads Manager's checkbox. Required in a campaign whose " +
     "special_ad_categories include ISSUES_ELECTIONS_POLITICS: Meta refuses an unmarked ad there (subcode 2446466). " +
@@ -524,6 +547,13 @@ export function registerCreativeTools(server: McpServer): void {
           .optional()
           .describe(`Creative fields this tool does not model, sent as they are (text as is, objects as JSON), for what Ads Manager can do and the fields above cannot. Only these top-level fields: ${ADVANCED_CREATIVE_FIELDS.join(", ")}. Up to 16 KB in all. Meta validates them.`),
         authorization_category: authorizationCategory,
+        profile_visit: z.boolean().optional().describe(
+          "For an ad set whose destination is INSTAGRAM_PROFILE_AND_FACEBOOK_PAGE (profile visits): adds the Instagram profile and " +
+            "Facebook Page buttons Meta requires there; without them it refuses the ad asking for a website URL. Works with " +
+            "source_instagram_media_id and needs page_id and instagram_actor_id; the server sets the buttons, so leave out " +
+            "call_to_action_type. For an ad set that sends people only to the Instagram profile, Meta documents call_to_action_type " +
+            "VIEW_INSTAGRAM_PROFILE with link_url https://www.instagram.com/<username> instead.",
+        ),
       },
       annotations: { ...CREATE },
     },
@@ -534,8 +564,15 @@ export function registerCreativeTools(server: McpServer): void {
       advantage_creative, multi_advertiser_ads,
       destination, cards, display_link, multi_share_optimized, multi_share_end_card,
       dynamic_creative, placement_variants, language_variants, music, site_links,
-      advanced_creative_fields, authorization_category,
+      advanced_creative_fields, authorization_category, profile_visit,
     }) => {
+      if (profile_visit) {
+        const missing = [
+          source_instagram_media_id ? "" : "source_instagram_media_id", page_id ? "" : "page_id", instagram_actor_id ? "" : "instagram_actor_id",
+        ].filter(Boolean);
+        if (missing.length > 0) throw new Error(`profile_visit needs ${missing.join(", ")}: it promotes an Instagram post and links the buttons to that account and Page.`);
+        if (call_to_action_type) throw new Error("profile_visit sets the profile buttons itself: leave out call_to_action_type.");
+      }
       const advanced = advancedFields(advanced_creative_fields);
       if (site_links && advantage_creative?.site_extensions === "OPT_OUT") {
         throw new Error("site_links need the site_extensions feature on: drop site_extensions: OPT_OUT from advantage_creative.");
@@ -605,6 +642,10 @@ export function registerCreativeTools(server: McpServer): void {
             type: call_to_action_type,
             value: link_url ? { link: link_url } : undefined,
           });
+        }
+        if (profile_visit && pageIdValidated && instagramActorIdValidated) {
+          body.asset_feed_spec = JSON.stringify(await profileVisitFeed(pageIdValidated, instagramActorIdValidated));
+          effectiveCta = "VIEW_INSTAGRAM_PROFILE";
         }
       } else if (objectStoryIdValidated) {
         body.object_story_id = objectStoryIdValidated;
@@ -719,6 +760,7 @@ export function registerCreativeTools(server: McpServer): void {
         `Creative created successfully!\nID: ${result.id}\nName: ${name}${pageIdValidated ? `\nPage: ${pageIdValidated}` : ""}${objectStoryIdValidated ? `\nBoosted Post: ${objectStoryIdValidated}` : ""}${sourceInstagramMediaIdValidated ? `\nIG Post: ${sourceInstagramMediaIdValidated}` : ""}${effectiveStoryId ? `\nPost ID: ${effectiveStoryId}` : ""}\nCTA: ${effectiveCta ?? "N/A"}`,
       ];
       if (authorization_category) lines.push(`Social issues, elections or politics: ${authorization_category}.`);
+      if (profile_visit) lines.push("Profile visit: Instagram profile and Facebook Page buttons.");
       if (cardInputs) lines.push(`Carousel: ${cardInputs.length} cards.`);
       if (variants) lines.push(variants.summary);
       if (music) lines.push("Music: Meta adds a track it picks.");

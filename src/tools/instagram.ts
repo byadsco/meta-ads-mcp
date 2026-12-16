@@ -7,7 +7,7 @@ import { singleLine } from "../utils/single-line.js";
 import { wasRefused } from "../meta/errors.js";
 import { createHash } from "node:crypto";
 import { readList } from "../meta/read-list.js";
-import { authorizationCategory, ctaEnum } from "./creatives.js";
+import { authorizationCategory, ctaEnum, profileVisitFeed } from "./creatives.js";
 import {
   INSTAGRAM_ACCOUNT_FIELDS,
   INSTAGRAM_MEDIA_DEFAULT_FIELDS,
@@ -140,10 +140,21 @@ export function registerInstagramTools(server: McpServer): void {
         throw new Error("link_url needs call_to_action_type: the link rides on the button, and Meta drops a link without one.");
       }
 
-      const owner = await metaApiClient.get<{ account_id?: string }>(`/${adSet}`, { fields: "account_id" });
+      const owner = await metaApiClient.get<{ account_id?: string; destination_type?: string; promoted_object?: { page_id?: string } }>(
+        `/${adSet}`,
+        { fields: "account_id,destination_type,promoted_object" },
+      );
       const adSetAccount = owner.account_id ? normalizeAccountId(owner.account_id) : undefined;
       if (adSetAccount !== account) {
         throw new Error(`ad set ${adSet} belongs to ${adSetAccount ?? "an account Meta did not name"}, not ${account}.`);
+      }
+      const profileVisit = owner.destination_type === "INSTAGRAM_PROFILE_AND_FACEBOOK_PAGE";
+      const promotedPage = /^\d{1,30}$/.test(owner.promoted_object?.page_id ?? "") ? owner.promoted_object?.page_id : undefined;
+      if (profileVisit && call_to_action_type) {
+        throw new Error(`ad set ${adSet} sends people to the Instagram profile and the Facebook Page, so the boost sets those profile buttons itself: leave out call_to_action_type.`);
+      }
+      if (profileVisit && !page && !promotedPage) {
+        throw new Error(`ad set ${adSet} sends people to the Instagram profile and the Facebook Page, but names no Page: pass page_id.`);
       }
       const post = await metaApiClient.get<{ boost_eligibility_info?: { eligible_to_boost?: boolean; reason?: string } }>(
         `/${media}`,
@@ -214,7 +225,9 @@ export function registerInstagramTools(server: McpServer): void {
         degrees_of_freedom_spec: features.degrees_of_freedom_spec,
         contextual_multi_ads: features.contextual_multi_ads,
       };
-      if (page) creative.object_id = page;
+      const objectPage = page ?? (profileVisit ? promotedPage : undefined);
+      if (objectPage) creative.object_id = objectPage;
+      if (profileVisit && objectPage) creative.asset_feed_spec = await profileVisitFeed(objectPage, igAccount);
       if (call_to_action_type) creative.call_to_action = { type: call_to_action_type, value: link_url ? { link: link_url } : undefined };
       // Meta reads the mark inside the creative; on the ad itself it is ignored (measured).
       if (authorization_category) creative.authorization_category = authorization_category;

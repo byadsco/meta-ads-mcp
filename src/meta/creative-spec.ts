@@ -1,7 +1,8 @@
 // Call-to-action types documented for AdCreativeLinkDataCallToAction (Marketing
 // API v26.0, read 2026-10-26), plus SEND_MESSAGE, which earlier versions of
 // this server accepted, and INSTAGRAM_MESSAGE, which Meta accepted for an
-// Instagram Direct ad on 2026-10-27.
+// Instagram Direct ad on 2026-10-27, and the profile visit buttons
+// VIEW_INSTAGRAM_PROFILE and VISIT_PROFILE, which Meta accepted on 2026-12-16.
 export const CTA_TYPES = [
   "OPEN_LINK", "LIKE_PAGE", "SHOP_NOW", "PLAY_GAME", "INSTALL_APP", "USE_APP", "CALL", "CALL_ME",
   "VIDEO_CALL", "INSTALL_MOBILE_APP", "USE_MOBILE_APP", "MOBILE_DOWNLOAD", "BOOK_TRAVEL", "LISTEN_MUSIC",
@@ -20,7 +21,7 @@ export const CTA_TYPES = [
   "GET_A_QUOTE", "BUY_VIA_MESSAGE", "ASK_FOR_MORE_INFO", "CHAT_WITH_US", "VIEW_PRODUCT", "VIEW_CHANNEL",
   "GET_IN_TOUCH", "ASK_A_QUESTION", "START_A_CHAT", "CHAT_NOW", "ASK_US", "WATCH_LIVE_VIDEO",
   "JOIN_LIVE_VIDEO", "SHOP_WITH_AI", "TRY_ON_WITH_AI", "WATCH_NOW", "STREAM_NOW", "BUY_ACTIVITY_TICKETS",
-  "SEND_MESSAGE", "INSTAGRAM_MESSAGE",
+  "SEND_MESSAGE", "INSTAGRAM_MESSAGE", "VIEW_INSTAGRAM_PROFILE", "VISIT_PROFILE",
 ] as const;
 
 // Individual Advantage+ creative features documented in "Advantage+ creative —
