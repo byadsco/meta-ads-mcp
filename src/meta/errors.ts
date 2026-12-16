@@ -46,19 +46,20 @@ const BUC_MESSAGES: Record<number, string> = {
   80014: "Catalog management",
 };
 
-// Refusals for ads about social issues, elections or politics, and what fixes
-// each one. Meta can send one as the subcode or inside the text of another
-// (2708008 came inside a 2909035 on 2026-12-16).
-const POLITICAL_NEXT_STEPS: Record<number, string> = {
+// Refusals whose fix Meta's message does not name. Meta can send one as the
+// subcode or inside the text of another (2708008 came inside a 2909035 on
+// 2026-12-16).
+const NEXT_STEPS: Record<number, string> = {
+  2061015: "if the ad set's destination is INSTAGRAM_PROFILE_AND_FACEBOOK_PAGE (profile visits), make the creative with profile_visit: true (ads_create_ad_creative), which adds the profile buttons Meta asks for instead of a website URL.",
   2446466: "this campaign is about social issues, elections or politics, so its ads need a new creative with authorization_category POLITICAL (or POLITICAL_WITH_DIGITALLY_CREATED_MEDIA); an existing creative's mark cannot be changed.",
   2708042: "a Page admin has to authorize this ad account for ads about social issues, elections or politics, in the Page's settings. The server cannot change it.",
   2708008: "use the token of a person authorized for ads about social issues, elections or politics (ads_list_tokens, ads_set_active_token), or that person completes Meta's ID confirmation.",
 };
 
-function politicalNextStep(error: MetaApiError): string {
+function nextStep(error: MetaApiError): string {
   const text = [error.message, error.error_user_title, error.error_user_msg].join(" ");
   const named = [...text.matchAll(/#(\d+)/g)].map((match) => Number(match[1]));
-  const step = [error.error_subcode, error.code, ...named].map((code) => (code ? POLITICAL_NEXT_STEPS[code] : undefined)).find(Boolean);
+  const step = [error.error_subcode, error.code, ...named].map((code) => (code ? NEXT_STEPS[code] : undefined)).find(Boolean);
   return step ? ` Next step: ${step}` : "";
 }
 
@@ -82,7 +83,7 @@ export function classifyMetaError(error: MetaApiError): MetaErrorClassification 
     error_user_title ? `[${error_user_title}]` : "",
     error_user_msg ?? "",
   ].filter(Boolean).join(" ");
-  const detailSuffix = (metaDetails ? ` — ${metaDetails}` : "") + politicalNextStep(error);
+  const detailSuffix = (metaDetails ? ` — ${metaDetails}` : "") + nextStep(error);
 
   // ─── Abuse signal (subcode 1996) ─────────────────────────────
   // "Inconsistent request volume detected" — this is how Meta flags

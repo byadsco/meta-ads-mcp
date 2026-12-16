@@ -17,6 +17,8 @@ interface Stub {
   taggedAfter?: boolean;
   /** Pages of the tag lookup before the write, as name suffixes after the tag ("" is the tag itself); next = Meta says there is more. */
   lookupPages?: Array<{ suffixes: string[]; next: boolean }>;
+  destinationType?: string;
+  profile?: Record<string, unknown>;
 }
 
 const refusal = () => mockFetchResponse({ error: { code: 100, type: "OAuthException", message: "Invalid parameter", error_user_msg: "This post cannot run in this ad set" } }, { status: 400 });
@@ -24,7 +26,7 @@ const refusal = () => mockFetchResponse({ error: { code: 100, type: "OAuthExcept
 // Measured on v26.0: one POST /act/ads with the creative spec inline makes
 // the ad and its creative from the post, so there is a single write.
 function stubMeta(options: Stub = {}) {
-  const { adSetAccount = "123", ad = "ok", creativeRead = "ok", taggedBefore = false, taggedAfter = false, lookupPages } = options;
+  const { adSetAccount = "123", ad = "ok", creativeRead = "ok", taggedBefore = false, taggedAfter = false, lookupPages, destinationType, profile = { username: "brand.ig", ig_id: 230 } } = options;
   let lookups = 0;
   const eligibility = "eligibility" in options ? options.eligibility : { eligible_to_boost: true };
   let posted = false;
@@ -51,7 +53,10 @@ function stubMeta(options: Stub = {}) {
     if (/\/5001$/.test(path)) {
       return creativeRead === "ok" ? mockFetchResponse({ id: "5001", creative: { id: "4001" } }) : refusal();
     }
-    if (/\/3001$/.test(path)) return mockFetchResponse({ id: "3001", account_id: adSetAccount });
+    if (/\/3001$/.test(path)) {
+      return mockFetchResponse({ id: "3001", account_id: adSetAccount, destination_type: destinationType, promoted_object: { page_id: "6001", instagram_actor_id: "1780" } });
+    }
+    if (/\/1780$/.test(path)) return mockFetchResponse({ id: "1780", ...profile });
     if (/\/1784$/.test(path)) {
       return mockFetchResponse({ id: "1784", media_type: "IMAGE", media_product_type: "FEED", ...(eligibility === undefined ? {} : { boost_eligibility_info: eligibility }) });
     }
@@ -140,6 +145,40 @@ describe("ads_boost_ig_post", () => {
     expect(ad.get("authorization_category")).toBeNull();
     expect(JSON.parse(ad.get("creative")!).authorization_category).toBe("POLITICAL");
     expect(text).toContain("POLITICAL");
+  });
+
+  // Measured 2026-12-16: the inline creative takes the profile buttons too.
+  it("adds the profile buttons when the ad set sends people to the Instagram profile and the Facebook Page", async () => {
+    stubMeta({ destinationType: "INSTAGRAM_PROFILE_AND_FACEBOOK_PAGE" });
+
+    await boost();
+
+    const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "POST")!;
+    const creative = JSON.parse(new URLSearchParams(post[1]?.body as string).get("creative")!);
+    expect(creative.object_id).toBe("6001");
+    expect(creative.asset_feed_spec).toEqual({
+      call_to_actions: [
+        { type: "VIEW_INSTAGRAM_PROFILE", value: { link: "http://instagram.com/brand.ig", app_link: "instagram://user?username=brand.ig&userid=230" } },
+        { type: "VISIT_PROFILE", value: { link: "http://fb.com/6001" } },
+      ],
+      optimization_type: "UNIFIED_PROFILE_VISIT_DESTINATION",
+    });
+    expect(creative).not.toHaveProperty("call_to_action");
+  });
+
+  it.each([
+    ["a username of dots", { username: "..", ig_id: 230 }],
+    ["an ig_id of zero as text", { username: "brand.ig", ig_id: "0" }],
+  ])("refuses an Instagram account with %s, before writing", async (_label, profile) => {
+    stubMeta({ destinationType: "INSTAGRAM_PROFILE_AND_FACEBOOK_PAGE", profile });
+    await expect(boost()).rejects.toThrow(/Instagram account 1780/);
+    expect(posts()).toEqual([]);
+  });
+
+  it("refuses a button of its own in a profile visit ad set, before writing", async () => {
+    stubMeta({ destinationType: "INSTAGRAM_PROFILE_AND_FACEBOOK_PAGE" });
+    await expect(boost({ call_to_action_type: "LEARN_MORE" })).rejects.toThrow(/profile/);
+    expect(posts()).toEqual([]);
   });
 
   it("keeps the tag of a boost without the mark as it was, so earlier boosts are still found", async () => {

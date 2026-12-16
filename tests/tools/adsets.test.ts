@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { metaApiClient } from "../../src/meta/client.js";
-import { registerAdSetTools } from "../../src/tools/adsets.js";
+import { optimizationGoalEnum, registerAdSetTools } from "../../src/tools/adsets.js";
 import { resetCloneBundleStoreForTests } from "../../src/store/clone-bundle-store.js";
 import { resetAccountCurrencyCacheForTests } from "../../src/meta/account-currency.js";
 import {
@@ -1271,5 +1271,12 @@ describe("registerAdSetTools", () => {
 
       expect(fetchCallSummary()).toEqual(["POST /2001"]);
     });
+  });
+});
+
+// Meta's profile visit ad sets (documented; PROFILE_VISIT is read back on one made in Ads Manager, 2026-12-16).
+describe("optimizationGoalEnum", () => {
+  it.each(["PROFILE_VISIT", "PROFILE_AND_PAGE_ENGAGEMENT"])("takes %s", (goal) => {
+    expect(optimizationGoalEnum.safeParse(goal).success).toBe(true);
   });
 });

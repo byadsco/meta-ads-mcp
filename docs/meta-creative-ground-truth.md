@@ -98,6 +98,20 @@ Route B (editing the post):
 - `GET /{id}?fields=effective_object_story_id` on an ad or a campaign answers `(#100) Tried accessing nonexisting field (effective_object_story_id)`, so that field tells a creative apart before a `DELETE`, which would remove whatever object the ID names.
 - Meta appends a date and a hash to the name of a creative made through the API (`<name> 2026-11-19-<32 hex>`).
 
+## Profile visit ads from an existing Instagram post (measured 2026-12-16)
+
+- **The ad set.** One made in Ads Manager reads `destination_type: INSTAGRAM_PROFILE_AND_FACEBOOK_PAGE`, `optimization_goal: PROFILE_VISIT`, and `promoted_object` with `page_id` and `instagram_actor_id`.
+- **Without the profile buttons.** A creative promoting an Instagram reel with no button was created, but the ad was refused with subcode 2061015, "the website URL field is required".
+- **With both buttons.** `asset_feed_spec` held `call_to_actions` and `optimization_type: UNIFIED_PROFILE_VISIT_DESTINATION`:
+  - `VIEW_INSTAGRAM_PROFILE` linked to `http://instagram.com/<username>`, with the `app_link` `instagram://user?username=<username>&userid=<ig_id>`;
+  - `VISIT_PROFILE` linked to `http://fb.com/<page_id>`.
+
+  The creative also had `source_instagram_media_id`, `object_id` (the Page), `instagram_user_id`, every Advantage+ feature `OPT_OUT` and the political mark. It was accepted, and a PAUSED ad in that ad set was created on it, in a campaign about social issues, elections or politics. The same creative inline in `POST /act_{id}/ads` was accepted too.
+- **Reading it back.** The creative reads `call_to_action_type: VIEW_INSTAGRAM_PROFILE`, `object_type: VIDEO` (a reel) and `asset_feed_spec: { optimization_type: UNIFIED_PROFILE_VISIT_DESTINATION }`; the buttons are not returned.
+- **The app link's user id.** `ig_id` on the Instagram account gives the user id the app link needs. A creative Ads Manager made for the same account uses that value.
+- **Ads Manager's own creative.** For this ad set it held the buttons and no image or video; an ad on it was refused with 1772069, "an image is needed to show this ad on Instagram".
+- Meta's documentation calls profile visit ads through the API a limited rollout and says special ad categories are not supported. Both held for this account and campaign anyway.
+
 ## Ads about social issues, elections or politics (measured 2026-12-16)
 
 - **Where the mark goes.** On the creative: `authorization_category` on `POST /act_{id}/adcreatives`, or inside the inline `creative` of `POST /act_{id}/ads`. Sent as a field of the ad itself (as Meta's adgroup reference shows), it was ignored: the ad was created with its creative read back as `NONE`.

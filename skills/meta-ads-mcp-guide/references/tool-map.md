@@ -53,7 +53,7 @@ A ⚠️ marks a tool that changes live data, spends money or touches stored cre
 
 - `ads_get_ad_creatives` — List creatives for an ad or account, with their UTM tags.
 - `ads_get_creative_details` — One creative in full, including the derived effective landing URL.
-- `ads_create_ad_creative` ⚠️ — Create a creative from a page post, image, video or carousel (2-10 cards), with up to 5 primary texts, headlines and descriptions. `destination` sends people to a website, lead form, Messenger, WhatsApp, Instagram Direct or a phone call. Also dynamic creative, versions per placement or language, music and site links, and `advanced_creative_fields` for allowlisted fields it does not model. `authorization_category` marks an ad about social issues, elections or politics. Advantage+ AI features stay off unless requested.
+- `ads_create_ad_creative` ⚠️ — Create a creative from a page post, image, video or carousel (2-10 cards), with up to 5 primary texts, headlines and descriptions. `destination` sends people to a website, lead form, Messenger, WhatsApp, Instagram Direct or a phone call. Also dynamic creative, versions per placement or language, music and site links, and `advanced_creative_fields` for allowlisted fields it does not model. `authorization_category` marks an ad about social issues, elections or politics. `profile_visit` adds the profile buttons an ad set sending people to the Instagram profile and Facebook Page needs. Advantage+ AI features stay off unless requested.
 - `ads_update_ad_creative` ⚠️ — Rename a creative. Nothing else on a creative can change after creation.
 - `ads_delete_ad_creative` ⚠️ — Delete a creative no ad uses (test creatives, unused replacements). Cannot be undone; Meta refuses while an ad still uses it.
 - `ads_upload_ad_image` ⚠️ — Upload an image and get the hash a creative needs.
@@ -194,7 +194,7 @@ A ⚠️ marks a tool that changes live data, spends money or touches stored cre
 
 - `ads_get_instagram_account` — The Instagram account linked to a page or ad account.
 - `ads_get_instagram_media` — Recent Instagram media, for boosting or reference.
-- `ads_boost_ig_post` ⚠️ — Turn an organic Instagram post into a paused ad: checks the post can be boosted, then makes the creative and the ad. `authorization_category` marks it political.
+- `ads_boost_ig_post` ⚠️ — Turn an organic Instagram post into a paused ad: checks the post can be boosted, then makes the creative and the ad. `authorization_category` marks it political; in a profile visit ad set it adds the profile buttons itself.
 
 ## Competitor research (Ad Library)
 

@@ -211,6 +211,13 @@ describe("classifyMetaError", () => {
 // Meta's refusals for ads about social issues, elections or politics name the
 // rule, not who can fix it or how. Shapes seen live on 2026-12-16: 2446466 and
 // 2708042 as code 100 subcodes, and 2708008 inside the text of a 2909035.
+describe("profile visit refusals", () => {
+  it("points a missing website URL at profile_visit (2061015)", () => {
+    const err = classifyMetaError(makeError({ code: 100, error_subcode: 2061015 })).mcpError;
+    expect(err.message).toMatch(/INSTAGRAM_PROFILE_AND_FACEBOOK_PAGE.*profile_visit/);
+  });
+});
+
 describe("political ads refusals", () => {
   it("says a creative marked political is needed (2446466)", () => {
     const err = classifyMetaError(makeError({ code: 100, error_subcode: 2446466 })).mcpError;

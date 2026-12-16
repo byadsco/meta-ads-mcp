@@ -121,6 +121,19 @@ A WhatsApp ad needs a WhatsApp number connected to the Page to deliver: Meta acc
    2. Meta does not let one app see another app's webhook, so `ads_create_test_lead` makes a test lead (Meta fills in placeholder answers); the system's owner looks for its id there.
    3. `ads_delete_test_lead` removes it. A form holds one test lead at a time.
 
+## Profile visits with an existing Instagram post
+
+"Use this reel to bring people to our profile."
+
+1. **The ad set** sends people to the profiles: `destination_type: INSTAGRAM_PROFILE_AND_FACEBOOK_PAGE`, `optimization_goal: PROFILE_VISIT`, `promoted_object: { page_id, instagram_actor_id }`, as an ad set made in Ads Manager reads. Meta says the Page needs its Instagram account connected.
+2. **The creative.** Choose one:
+   - `ads_create_ad_creative` with `source_instagram_media_id`, `page_id`, `instagram_actor_id` and `profile_visit: true`, then `ads_create_ad`, paused. Leave out `call_to_action_type`: the server adds the Instagram profile and Facebook Page buttons Meta requires there.
+   - `ads_boost_ig_post`, which adds them by itself in such an ad set.
+3. Without the buttons, Meta refuses the ad asking for a website URL (2061015). A creative Ads Manager made for the ad set without a photo or video cannot be reused (1772069).
+4. For an ad set that sends people only to the Instagram profile, Meta documents `call_to_action_type: VIEW_INSTAGRAM_PROFILE` with `link_url: https://www.instagram.com/<username>` instead (not measured here).
+
+In a political campaign, add `authorization_category` as well.
+
 ## Ads about social issues, elections or politics
 
 "Run these reels for the candidate." "Promote this post about the referendum."

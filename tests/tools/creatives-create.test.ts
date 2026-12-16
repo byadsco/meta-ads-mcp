@@ -531,6 +531,88 @@ describe("ads_create_ad_creative dynamic creative, versions, music and site link
 // Meta checks the mark on the creative: in a political campaign an ad whose
 // creative is not marked is refused (subcode 2446466), and the mark cannot be
 // changed once the creative exists (subcode 1815573). Measured 2026-12-16.
+// Measured 2026-12-16 in an ad set with destination INSTAGRAM_PROFILE_AND_FACEBOOK_PAGE:
+// without both profile buttons Meta refuses the ad with "website URL is required" (2061015).
+describe("ads_create_ad_creative profile_visit", () => {
+  beforeEach(() => setupTestToken());
+  afterEach(() => {
+    cleanupTestToken();
+    vi.restoreAllMocks();
+  });
+
+  const IG_POST = { ...EMPTY_INPUT, source_instagram_media_id: "1784", page_id: "6001", instagram_actor_id: "1780" };
+  const postedBody = () => {
+    const call = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "POST");
+    return Object.fromEntries(new URLSearchParams(call?.[1]?.body as string));
+  };
+  const stubProfile = (profile: Record<string, unknown>) => vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(mockFetchResponse({ id: "1780", ...profile }))
+    .mockResolvedValueOnce(mockFetchResponse({ id: "4100" }))
+    .mockResolvedValueOnce(mockFetchResponse({ id: "4100", effective_object_story_id: "6001_9001" })));
+
+  it("adds the Instagram profile and Facebook Page buttons to a creative promoting an Instagram post", async () => {
+    stubProfile({ username: "brand.ig", ig_id: 230 });
+
+    const result = await createHandler()({ ...IG_POST, profile_visit: true }) as { content: Array<{ text: string }> };
+
+    const body = postedBody();
+    expect(JSON.parse(body.asset_feed_spec)).toEqual({
+      call_to_actions: [
+        { type: "VIEW_INSTAGRAM_PROFILE", value: { link: "http://instagram.com/brand.ig", app_link: "instagram://user?username=brand.ig&userid=230" } },
+        { type: "VISIT_PROFILE", value: { link: "http://fb.com/6001" } },
+      ],
+      optimization_type: "UNIFIED_PROFILE_VISIT_DESTINATION",
+    });
+    expect(body).toMatchObject({ source_instagram_media_id: "1784", object_id: "6001", instagram_user_id: "1780" });
+    expect(body).not.toHaveProperty("call_to_action");
+    expect(result.content[0].text).toContain("Profile visit: Instagram profile and Facebook Page");
+  });
+
+  it.each([
+    ["an Instagram post", { source_instagram_media_id: undefined, image_hash: "h1" }],
+    ["a Page", { page_id: undefined }],
+    ["an Instagram account", { instagram_actor_id: undefined }],
+    ["no button of its own", { call_to_action_type: "LEARN_MORE" }],
+  ])("needs %s, and says so before calling Meta", async (_label, change) => {
+    vi.stubGlobal("fetch", vi.fn());
+    await expect(createHandler()({ ...IG_POST, ...change, profile_visit: true })).rejects.toThrow(/profile_visit/);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  // Both values go into the buttons' links.
+  it.each([
+    ["a username with a path", { username: "brand/../x", ig_id: 230 }],
+    ["a username of dots only", { username: "..", ig_id: 230 }],
+    ["no username", { ig_id: 230 }],
+    ["an ig_id that is not a number", { username: "brand.ig", ig_id: "bad" }],
+    ["an ig_id past the precision of a number", { username: "brand.ig", ig_id: 2 ** 53 }],
+    ["no ig_id", { username: "brand.ig" }],
+    ["an ig_id of zeros as text", { username: "brand.ig", ig_id: "000" }],
+  ])("refuses %s from Meta, before writing", async (_label, profile) => {
+    stubProfile(profile);
+    await expect(createHandler()({ ...IG_POST, profile_visit: true })).rejects.toThrow(/Instagram account 1780/);
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
+
+  it.each([
+    ["page_id", { page_id: "act_123" }],
+    ["instagram_actor_id", { instagram_actor_id: "1780_1" }],
+    ["source_instagram_media_id", { source_instagram_media_id: "abc" }],
+  ])("takes only a numeric %s, before calling Meta", async (field, change) => {
+    vi.stubGlobal("fetch", vi.fn());
+    await expect(createHandler()({ ...IG_POST, ...change, profile_visit: true })).rejects.toThrow(new RegExp(`${field}: must be numeric`));
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("takes the profile buttons as call_to_action_type", () => {
+    const server = createMockMcpServer();
+    registerCreativeTools(server as never);
+    const shape = server._registeredTools.find((t) => t.name === "ads_create_ad_creative")!.schema as Record<string, z.ZodTypeAny>;
+    expect(shape.call_to_action_type.safeParse("VIEW_INSTAGRAM_PROFILE").success).toBe(true);
+    expect(shape.call_to_action_type.safeParse("VISIT_PROFILE").success).toBe(true);
+  });
+});
+
 describe("ads_create_ad_creative authorization_category", () => {
   beforeEach(() => {
     setupTestToken();
