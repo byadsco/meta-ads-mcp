@@ -39,7 +39,9 @@ pin_expected() {
   local seen ref target found
   seen="$(git ls-files -- .gitleaks-version)" || return 0
   for ref in HEAD refs/remotes/origin/HEAD refs/remotes/origin/main refs/remotes/origin/master; do
-    target="$(git symbolic-ref --quiet "$ref" 2>/dev/null)" || target="$ref"
+    # 1: not a symbolic ref. Any other failure is an error.
+    target="$(git symbolic-ref --quiet "$ref" 2>/dev/null)"
+    case "$?" in 0) ;; 1) target="$ref" ;; *) return 0 ;; esac
     # 0: it exists. 2: it does not. Anything else is an error.
     git show-ref --exists "$target" 2>/dev/null
     case "$?" in 0) ;; 2) continue ;; *) return 0 ;; esac

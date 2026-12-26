@@ -158,7 +158,7 @@ describe.each(["quick-checks.sh", "run-checks.sh"])("%s", (script) => {
       expectBlockedBy("could not read a version", stub);
     });
 
-    it.each(["ls-files", "show-ref", "log"])("blocks when git %s fails, because the pin may exist", (command) => {
+    it.each(["ls-files", "symbolic-ref", "show-ref", "log"])("blocks when git %s fails, because the pin may exist", (command) => {
       writeFileSync(
         join(base, "bin", "git"),
         `#!/bin/sh\ncase "$*" in "${command}"*) exit 128 ;; esac\nPATH="\${PATH#*:}" exec git "$@"\n`,
