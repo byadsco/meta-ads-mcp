@@ -8,7 +8,7 @@ description: Use BEFORE running git commit, git push, gcloud run deploy, docker 
 This skill protects public open-source repositories from two preventable disasters:
 
 1. **Secret leakage** — once a token, API key or credential is pushed to a public branch, treat it as compromised forever. Rotation is mandatory; deletion of history is best-effort.
-2. **Broken main** — for `meta-ads-mcp` specifically, a push to `main` triggers a Cloud Run deploy. There is no PR gate by default, so a broken commit ships to production.
+2. **Broken main** — for `meta-ads-mcp` specifically, a push to `main` triggers a Cloud Run deploy. The deploy waits for the preflight job (lint, typecheck, tests, build, secret scan), but by then the commit is already public, and whatever preflight misses ships to production.
 
 The skill works in concert with three other pieces; understand the picture before touching them:
 
@@ -31,7 +31,7 @@ Activate this skill **before** Claude executes any of the following Bash pattern
 - `npm publish`, `pnpm publish`, `yarn publish`
 - `gh pr merge …` (publishing the work)
 
-The hook will *also* try to block these calls automatically — but the skill exists so Claude understands *why* the block happened, *what* to do, and how to handle false positives without bypassing safety.
+In a repo with `.github/pre-deploy-guard.enabled`, the hook also runs the checks and blocks these calls when they fail, except `gh pr merge`, which it does not watch. The skill exists so Claude understands *why* the block happened, *what* to do, and how to handle false positives without bypassing safety.
 
 If the user says things like "commit and push", "ship it", "deploy", "release", "merge to main": activate this skill **before** you start running git/deploy commands.
 

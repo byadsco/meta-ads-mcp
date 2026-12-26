@@ -10,7 +10,7 @@
 #   5. npm test
 #   6. npm run build
 #   7. Custom regex secret scan on staged diff
-#   8. gitleaks (via npx) on staged diff
+#   8. gitleaks on the staged diff and the unpushed commits
 #
 # Output uses [OK] / [FAIL] / [SKIP] markers and a final summary block.
 

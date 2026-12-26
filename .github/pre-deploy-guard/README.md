@@ -23,7 +23,7 @@ Both exit non-zero on any finding and print a `PASS / FAIL / SKIP` summary namin
 | gitleaks on the staged diff | ● | ● |
 | `npm run lint` / `typecheck` / `test` / `build` | typecheck only | ● |
 
-Requires [gitleaks](https://github.com/gitleaks/gitleaks) (`brew install gitleaks`); the step is skipped with a warning if it is absent.
+Requires [gitleaks](https://github.com/gitleaks/gitleaks) (`brew install gitleaks`) at the version pinned in `.gitleaks-version`; the guard fails if it is absent or the version differs.
 
 ## Install the Claude Code integration
 
