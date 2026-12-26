@@ -31,6 +31,26 @@ mark_ok()    { echo "[OK]   $1"; PASS=$((PASS+1)); }
 mark_fail()  { echo "[FAIL] $1"; FAIL=$((FAIL+1)); FAILURES+=("$1"); }
 mark_skip()  { echo "[SKIP] $1"; SKIP=$((SKIP+1)); }
 
+# True unless this repo never had a pin. One that lost it must fail, whether the
+# deletion is on disk, staged or committed, and so must a branch older than the
+# pin. A git error counts as expected too.
+pin_expected() {
+  if [ -e .gitleaks-version ] || [ -L .gitleaks-version ]; then return 0; fi
+  local seen ref target found
+  seen="$(git ls-files -- .gitleaks-version)" || return 0
+  for ref in HEAD refs/remotes/origin/HEAD refs/remotes/origin/main refs/remotes/origin/master; do
+    # 1: not a symbolic ref. Any other failure is an error.
+    target="$(git symbolic-ref --quiet "$ref" 2>/dev/null)"
+    case "$?" in 0) ;; 1) target="$ref" ;; *) return 0 ;; esac
+    # 0: it exists. 2: it does not. Anything else is an error.
+    git show-ref --exists "$target" 2>/dev/null
+    case "$?" in 0) ;; 2) continue ;; *) return 0 ;; esac
+    found="$(git log -1 --full-history --format=%h "$target" -- .gitleaks-version)" || return 0
+    seen="$seen$found"
+  done
+  [ -n "$seen" ]
+}
+
 # 1. File guard
 echo "── File guard ────────────────────────────────────────────────"
 STAGED="$(git diff --cached --name-only --diff-filter=ACMR 2>/dev/null || true)"
@@ -75,12 +95,15 @@ echo "── gitleaks ───────────────────�
 if command -v gitleaks >/dev/null 2>&1; then
   # See run-checks.sh: gitleaks joins allowlist patterns into one alternation
   # (8.28.0+), so an inline (?i) leaks across entries and a mismatched binary
-  # can report "clean" on content CI rejects. Every branch fails CLOSED — a
-  # guard that silently skips its own version check produces a green run that
-  # reads as evidence.
+  # can report "clean" on content CI rejects. Every branch fails CLOSED, except
+  # in a repo that never pinned a version, where the skip says so.
   want=""
   if [ ! -f .gitleaks-version ]; then
-    mark_fail "gitleaks version pin missing (.gitleaks-version) — cannot confirm this scanner matches CI"
+    if pin_expected; then
+      mark_fail "gitleaks version pin missing (.gitleaks-version) — cannot confirm this scanner matches CI"
+    else
+      mark_skip "gitleaks version not compared: this repo never had .gitleaks-version, so CI may still reject what this scan passes"
+    fi
   else
     want="$(tr -d '[:space:]' < .gitleaks-version)"
     if ! printf '%s' "$want" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
@@ -89,7 +112,7 @@ if command -v gitleaks >/dev/null 2>&1; then
     fi
   fi
 
-  have="$(gitleaks version 2>/dev/null | tr -d '[:space:]')"
+  have="$(gitleaks version 2>/dev/null | tr -d '[:space:]')" || have=""
   if ! printf '%s' "$have" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
     mark_fail "could not read a version from 'gitleaks version' (got: '${have:-<nothing>}')"
   elif [ -n "$want" ] && [ "$have" != "$want" ]; then
