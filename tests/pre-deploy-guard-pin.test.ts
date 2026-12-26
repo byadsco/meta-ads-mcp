@@ -124,6 +124,18 @@ describe.each(["quick-checks.sh", "run-checks.sh"])("%s", (script) => {
       expectSkippedComparison();
     });
 
+    it("does the same when origin/HEAD points to a branch that is gone", () => {
+      git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone");
+
+      expectSkippedComparison();
+    });
+
+    it("does the same with a detached HEAD", () => {
+      git("checkout", "-q", "--detach");
+
+      expectSkippedComparison();
+    });
+
     it.each(["trial", "origin/main"])("ignores a pin that only the local branch %s has", (branch) => {
       git("checkout", "-q", "-b", branch);
       commitPin();
@@ -238,6 +250,22 @@ describe.each(["quick-checks.sh", "run-checks.sh"])("%s", (script) => {
       const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, env: env(), encoding: "utf8" }).trim();
       git("checkout", "-q", "main");
       rmSync(join(repo, ".git", "objects", commit.slice(0, 2), commit.slice(2)));
+
+      expectPinRequired();
+    });
+
+    it.each([
+      ["a remote branch", () => write(".git/refs/remotes/origin/master", "garbage\n")],
+      [
+        "the branch origin/HEAD points to",
+        () => {
+          git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+          write(".git/refs/remotes/origin/trunk", "garbage\n");
+        },
+      ],
+    ])("blocks when %s is corrupt, because the pin may be there", (_case, corrupt) => {
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      corrupt();
 
       expectPinRequired();
     });

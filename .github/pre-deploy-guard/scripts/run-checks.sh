@@ -43,12 +43,14 @@ mark_skip()  { echo "[SKIP] $1"; SKIP=$((SKIP+1)); }
 # pin. A git error counts as expected too.
 pin_expected() {
   if [ -e .gitleaks-version ] || [ -L .gitleaks-version ]; then return 0; fi
-  local seen ref found
+  local seen ref target found
   seen="$(git ls-files -- .gitleaks-version)" || return 0
   for ref in HEAD refs/remotes/origin/HEAD refs/remotes/origin/main refs/remotes/origin/master; do
-    git show-ref --verify --quiet "$ref" 2>/dev/null
-    case "$?" in 0) ;; 1) continue ;; *) return 0 ;; esac
-    found="$(git log -1 --full-history --format=%h "$ref" -- .gitleaks-version)" || return 0
+    target="$(git symbolic-ref --quiet "$ref" 2>/dev/null)" || target="$ref"
+    # 0: it exists. 2: it does not. Anything else is an error.
+    git show-ref --exists "$target" 2>/dev/null
+    case "$?" in 0) ;; 2) continue ;; *) return 0 ;; esac
+    found="$(git log -1 --full-history --format=%h "$target" -- .gitleaks-version)" || return 0
     seen="$seen$found"
   done
   [ -n "$seen" ]
