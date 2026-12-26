@@ -38,8 +38,8 @@ pin_expected() {
   if [ -e .gitleaks-version ] || [ -L .gitleaks-version ]; then return 0; fi
   local seen ref found
   seen="$(git ls-files -- .gitleaks-version)" || return 0
-  for ref in HEAD origin/HEAD origin/main origin/master; do
-    git rev-parse --verify --quiet "$ref^{commit}" >/dev/null 2>&1
+  for ref in HEAD refs/remotes/origin/HEAD refs/remotes/origin/main refs/remotes/origin/master; do
+    git show-ref --verify --quiet "$ref" 2>/dev/null
     case "$?" in 0) ;; 1) continue ;; *) return 0 ;; esac
     found="$(git log -1 --full-history --format=%h "$ref" -- .gitleaks-version)" || return 0
     seen="$seen$found"

@@ -124,8 +124,8 @@ describe.each(["quick-checks.sh", "run-checks.sh"])("%s", (script) => {
       expectSkippedComparison();
     });
 
-    it("ignores a pin that only another local branch has", () => {
-      git("checkout", "-q", "-b", "trial");
+    it.each(["trial", "origin/main"])("ignores a pin that only the local branch %s has", (branch) => {
+      git("checkout", "-q", "-b", branch);
       commitPin();
       git("checkout", "-q", "main");
 
@@ -146,7 +146,7 @@ describe.each(["quick-checks.sh", "run-checks.sh"])("%s", (script) => {
       expectBlockedBy("could not read a version", stub);
     });
 
-    it.each(["ls-files", "rev-parse --verify", "log"])("blocks when git %s fails, because the pin may exist", (command) => {
+    it.each(["ls-files", "show-ref", "log"])("blocks when git %s fails, because the pin may exist", (command) => {
       writeFileSync(
         join(base, "bin", "git"),
         `#!/bin/sh\ncase "$*" in "${command}"*) exit 128 ;; esac\nPATH="\${PATH#*:}" exec git "$@"\n`,
@@ -216,6 +216,28 @@ describe.each(["quick-checks.sh", "run-checks.sh"])("%s", (script) => {
       commitPin();
       git("update-ref", `refs/remotes/${remote}`, "HEAD");
       git("checkout", "-q", "main");
+
+      expectPinRequired();
+    });
+
+    it("is not misled by a tag named like the remote branch", () => {
+      git("tag", "origin/main");
+      git("checkout", "-q", "-b", "newer");
+      commitPin();
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      git("checkout", "-q", "main");
+
+      expectPinRequired();
+    });
+
+    it("blocks when the commit of a remote branch cannot be read", () => {
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      git("checkout", "-q", "-b", "newer");
+      commitPin();
+      git("update-ref", "refs/remotes/origin/master", "HEAD");
+      const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, env: env(), encoding: "utf8" }).trim();
+      git("checkout", "-q", "main");
+      rmSync(join(repo, ".git", "objects", commit.slice(0, 2), commit.slice(2)));
 
       expectPinRequired();
     });
