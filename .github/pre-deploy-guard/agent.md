@@ -24,7 +24,7 @@ Run `~/.claude/skills/pre-deploy-guard/scripts/run-checks.sh` from the repo root
 
 - **Read-only audit by default.** Do **not** edit code, do **not** run `git commit`/`push`/`deploy`. You exist to report.
 - The user prompt may explicitly grant you scope to fix trivial things (e.g. "add the missing .gitignore entry"). Only do that when explicitly instructed.
-- If the repo has no `.gitleaks-version`, only the version comparison is `[SKIP]`; the scan still runs and can fail. Say in the report that CI may use another gitleaks version.
+- If the repo never had `.gitleaks-version`, only the version comparison is `[SKIP]`; the scan still runs and can fail. Say in the report that CI may use another gitleaks version. If the repo had the file and lost it, the step is `[FAIL]`: the fix is to restore it.
 - If the repo doesn't have one of the npm scripts, that step is `[SKIP]` and is **not** a failure.
 - If `gitleaks` isn't installed and `npx` isn't available, that step is `[SKIP]`. Report this to the user — they should install gitleaks for full coverage. Do not treat the skip as a pass.
 - **Never** suggest `--no-verify`, `git push -f` over a finding, or disabling rules globally. False positives are handled via a precise `.gitleaks.toml` allowlist or a fix to the underlying code.

@@ -43,10 +43,20 @@ function write(path: string, content: string): void {
   writeFileSync(join(repo, path), content);
 }
 
-function guard(script: string, stub: { version?: string; scanExit?: number } = {}) {
+function commitPin(): void {
+  write(".gitleaks-version", "8.30.1\n");
+  git("add", ".gitleaks-version");
+  git("commit", "-q", "-m", "pin");
+}
+
+function guard(script: string, stub: { version?: string; versionExit?: number; scanExit?: number } = {}) {
   const run = spawnSync("bash", [join(SCRIPTS, script)], {
     cwd: repo,
-    env: env({ STUB_VERSION: stub.version ?? "8.30.1", STUB_EXIT: String(stub.scanExit ?? 0) }),
+    env: env({
+      STUB_VERSION: stub.version ?? "8.30.1",
+      STUB_VERSION_EXIT: String(stub.versionExit ?? 0),
+      STUB_EXIT: String(stub.scanExit ?? 0),
+    }),
     encoding: "utf8",
   });
   const lines = run.stdout.split("\n");
@@ -66,7 +76,7 @@ beforeEach(() => {
   mkdirSync(join(base, "bin"));
   writeFileSync(
     join(base, "bin", "gitleaks"),
-    '#!/bin/sh\nif [ "$1" = version ]; then echo "$STUB_VERSION"; exit 0; fi\necho "$@" >> "$STUB_LOG"\nexit "$STUB_EXIT"\n',
+    '#!/bin/sh\nif [ "$1" = version ]; then echo "$STUB_VERSION"; exit "$STUB_VERSION_EXIT"; fi\necho "$@" >> "$STUB_LOG"\nexit "$STUB_EXIT"\n',
     { mode: 0o755 },
   );
   git("init", "-q", "-b", "main");
@@ -80,38 +90,70 @@ afterEach(() => {
 });
 
 describe.each(["quick-checks.sh", "run-checks.sh"])("%s", (script) => {
-  describe("in a repo that does not pin gitleaks", () => {
-    it("passes, scans, and says the version was not compared", () => {
+  function expectBlockedBy(reason: string, stub?: Parameters<typeof guard>[1]): void {
+    const result = guard(script, stub);
+
+    expect(result.failures).toEqual([expect.stringContaining(reason)]);
+    expect(result.exit).toBe(1);
+  }
+
+  function expectPinRequired(): void {
+    expectBlockedBy("pin missing");
+    expect(guard(script).versionSkips).toEqual([]);
+  }
+
+  describe("in a repo that never pinned gitleaks", () => {
+    function expectSkippedComparison(): void {
       const result = guard(script);
 
       expect(result.failures).toEqual([]);
       expect(result.exit).toBe(0);
       expect(result.versionSkips).toHaveLength(1);
       expect(result.scans).toContainEqual(expect.stringContaining("--staged"));
+    }
+
+    it("passes, scans, and says the version was not compared", () => {
+      expectSkippedComparison();
+    });
+
+    it("does the same before the first commit", () => {
+      rmSync(join(repo, ".git"), { recursive: true });
+      git("init", "-q", "-b", "main");
+      git("add", "a.txt");
+
+      expectSkippedComparison();
+    });
+
+    it("ignores a pin that only another local branch has", () => {
+      git("checkout", "-q", "-b", "trial");
+      commitPin();
+      git("checkout", "-q", "main");
+
+      expectSkippedComparison();
     });
 
     it.each([
-      ["finds a secret", 1],
-      ["breaks", 2],
-    ])("still blocks when the scan %s", (_case, scanExit) => {
-      const result = guard(script, { scanExit });
-
-      expect(result.exit).toBe(1);
-      expect(result.failures).toHaveLength(1);
+      ["finds a secret", 1, "reported findings"],
+      ["breaks", 2, "errored"],
+    ])("still blocks when the scan %s", (_case, scanExit, reason) => {
+      expectBlockedBy(reason, { scanExit });
     });
 
-    it("still blocks when gitleaks reports no usable version", () => {
-      const result = guard(script, { version: "dev build" });
-
-      expect(result.exit).toBe(1);
-      expect(result.failures).toHaveLength(1);
+    it.each([
+      ["prints no usable version", { version: "dev build" }],
+      ["prints a version but fails", { versionExit: 2 }],
+    ])("still blocks when gitleaks %s", (_case, stub) => {
+      expectBlockedBy("could not read a version", stub);
     });
 
-    it("does not take the guard's own files as a sign that CI reads a pin", () => {
-      write(".github/pre-deploy-guard/scripts/run-checks.sh", "cat .gitleaks-version\n");
-      git("add", ".github");
+    it.each(["ls-files", "rev-parse --verify", "log"])("blocks when git %s fails, because the pin may exist", (command) => {
+      writeFileSync(
+        join(base, "bin", "git"),
+        `#!/bin/sh\ncase "$*" in "${command}"*) exit 128 ;; esac\nPATH="\${PATH#*:}" exec git "$@"\n`,
+        { mode: 0o755 },
+      );
 
-      expect(guard(script).exit).toBe(0);
+      expectPinRequired();
     });
   });
 
@@ -126,32 +168,66 @@ describe.each(["quick-checks.sh", "run-checks.sh"])("%s", (script) => {
     });
 
     it.each([
-      ["another version", "8.18.4\n"],
-      ["an empty pin", ""],
-      ["a pin that is not a bare semver", "latest\n"],
-    ])("blocks on %s", (_case, pin) => {
+      ["another version", "8.18.4\n", "version mismatch"],
+      ["an empty pin", "", "bare semver"],
+      ["a pin that is not a bare semver", "latest\n", "bare semver"],
+    ])("blocks on %s", (_case, pin, reason) => {
       write(".gitleaks-version", pin);
 
-      expect(guard(script).exit).toBe(1);
+      expectBlockedBy(reason);
     });
 
-    it("blocks when git tracks the pin but the file is gone", () => {
+    it.each([
+      ["only from disk", () => rmSync(join(repo, ".gitleaks-version"))],
+      ["in the index", () => git("rm", "-q", ".gitleaks-version")],
+      [
+        "in a commit",
+        () => {
+          git("rm", "-q", ".gitleaks-version");
+          git("commit", "-q", "-m", "drop the pin");
+        },
+      ],
+      [
+        "by a merge that kept an older side",
+        () => {
+          git("checkout", "-q", "-b", "older", "HEAD~1");
+          git("commit", "-q", "--allow-empty", "-m", "older work");
+          git("merge", "-q", "-s", "ours", "-m", "merge", "main");
+        },
+      ],
+    ])("blocks when the pin was deleted %s", (_case, remove) => {
+      commitPin();
+      remove();
+
+      expectPinRequired();
+    });
+
+    it("blocks when the pin was staged but never committed, and is gone from disk", () => {
       write(".gitleaks-version", "8.30.1\n");
       git("add", ".gitleaks-version");
       rmSync(join(repo, ".gitleaks-version"));
 
-      expect(guard(script).exit).toBe(1);
+      expectPinRequired();
     });
 
-    it.each([".github/workflows/ci.yml", ".github/scripts/scan.sh"])(
-      "blocks when the pin was removed but %s still reads it",
-      (reader) => {
-        write(reader, "version=$(cat .gitleaks-version)\n");
-        git("add", ".github");
+    it.each(["origin/main", "origin/master"])("blocks on a branch older than the pin in %s", (remote) => {
+      git("checkout", "-q", "-b", "newer");
+      commitPin();
+      git("update-ref", `refs/remotes/${remote}`, "HEAD");
+      git("checkout", "-q", "main");
 
-        expect(guard(script).exit).toBe(1);
-      },
-    );
+      expectPinRequired();
+    });
+
+    it("blocks on a branch older than the pin in a default branch with another name", () => {
+      git("checkout", "-q", "-b", "newer");
+      commitPin();
+      git("update-ref", "refs/remotes/origin/trunk", "HEAD");
+      git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+      git("checkout", "-q", "main");
+
+      expectPinRequired();
+    });
 
     it.each([
       ["a broken symlink", (path: string) => symlinkSync("missing", path)],
@@ -159,12 +235,12 @@ describe.each(["quick-checks.sh", "run-checks.sh"])("%s", (script) => {
     ])("blocks when the pin is %s", (_case, create) => {
       create(join(repo, ".gitleaks-version"));
 
-      expect(guard(script).exit).toBe(1);
+      expectPinRequired();
     });
   });
 });
 
-it("run-checks.sh scans the unpushed commits of a repo that does not pin gitleaks", () => {
+it("run-checks.sh scans the unpushed commits of a repo that never pinned gitleaks", () => {
   git("checkout", "-q", "-b", "feature");
   write("b.txt", "b\n");
   git("add", "b.txt");

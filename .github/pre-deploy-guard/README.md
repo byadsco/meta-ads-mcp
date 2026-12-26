@@ -25,7 +25,7 @@ Both exit non-zero on any finding and print a `PASS / FAIL / SKIP` summary namin
 
 Requires [gitleaks](https://github.com/gitleaks/gitleaks) (`brew install gitleaks`); the step is skipped with a warning if it is absent.
 
-A repo that does not pin gitleaks is scanned the same way, but the version comparison is a `[SKIP]`: its CI may run another gitleaks version and still reject what passed here. The guard fails, instead of skipping, when the pin is missing but git tracks it or a file under `.github` reads it.
+A repo that never had `.gitleaks-version` is scanned the same way, but the version comparison is a `[SKIP]`: its CI may run another gitleaks version and still reject what passed here. If the file is missing but the history of the branch or of `origin`'s default branch has it, the guard fails: restore it.
 
 ## Install the Claude Code integration
 

@@ -31,14 +31,20 @@ mark_ok()    { echo "[OK]   $1"; PASS=$((PASS+1)); }
 mark_fail()  { echo "[FAIL] $1"; FAIL=$((FAIL+1)); FAILURES+=("$1"); }
 mark_skip()  { echo "[SKIP] $1"; SKIP=$((SKIP+1)); }
 
-# A repo that never pinned gitleaks has no version to compare. One that lost its
-# pin must still fail: something else sits at that path, git tracks it, or the
-# CI files read it. A git error counts as expected.
+# True unless this repo never had a pin. One that lost it must fail, whether the
+# deletion is on disk, staged or committed, and so must a branch older than the
+# pin. A git error counts as expected too.
 pin_expected() {
   if [ -e .gitleaks-version ] || [ -L .gitleaks-version ]; then return 0; fi
-  if git ls-files --error-unmatch -- .gitleaks-version >/dev/null 2>&1; then return 0; fi
-  git grep -qF -e .gitleaks-version -- .github ':(exclude).github/pre-deploy-guard' 2>/dev/null
-  [ "$?" -ne 1 ]
+  local seen ref found
+  seen="$(git ls-files -- .gitleaks-version)" || return 0
+  for ref in HEAD origin/HEAD origin/main origin/master; do
+    git rev-parse --verify --quiet "$ref^{commit}" >/dev/null 2>&1
+    case "$?" in 0) ;; 1) continue ;; *) return 0 ;; esac
+    found="$(git log -1 --full-history --format=%h "$ref" -- .gitleaks-version)" || return 0
+    seen="$seen$found"
+  done
+  [ -n "$seen" ]
 }
 
 # 1. File guard
@@ -92,7 +98,7 @@ if command -v gitleaks >/dev/null 2>&1; then
     if pin_expected; then
       mark_fail "gitleaks version pin missing (.gitleaks-version) — cannot confirm this scanner matches CI"
     else
-      mark_skip "gitleaks version not compared: no .gitleaks-version here, so CI may still reject what this scan passes"
+      mark_skip "gitleaks version not compared: this repo never had .gitleaks-version, so CI may still reject what this scan passes"
     fi
   else
     want="$(tr -d '[:space:]' < .gitleaks-version)"
@@ -102,7 +108,7 @@ if command -v gitleaks >/dev/null 2>&1; then
     fi
   fi
 
-  have="$(gitleaks version 2>/dev/null | tr -d '[:space:]')"
+  have="$(gitleaks version 2>/dev/null | tr -d '[:space:]')" || have=""
   if ! printf '%s' "$have" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
     mark_fail "could not read a version from 'gitleaks version' (got: '${have:-<nothing>}')"
   elif [ -n "$want" ] && [ "$have" != "$want" ]; then
