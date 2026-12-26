@@ -31,6 +31,16 @@ mark_ok()    { echo "[OK]   $1"; PASS=$((PASS+1)); }
 mark_fail()  { echo "[FAIL] $1"; FAIL=$((FAIL+1)); FAILURES+=("$1"); }
 mark_skip()  { echo "[SKIP] $1"; SKIP=$((SKIP+1)); }
 
+# A repo that never pinned gitleaks has no version to compare. One that lost its
+# pin must still fail: something else sits at that path, git tracks it, or the
+# CI files read it. A git error counts as expected.
+pin_expected() {
+  if [ -e .gitleaks-version ] || [ -L .gitleaks-version ]; then return 0; fi
+  if git ls-files --error-unmatch -- .gitleaks-version >/dev/null 2>&1; then return 0; fi
+  git grep -qF -e .gitleaks-version -- .github ':(exclude).github/pre-deploy-guard' 2>/dev/null
+  [ "$?" -ne 1 ]
+}
+
 # 1. File guard
 echo "── File guard ────────────────────────────────────────────────"
 STAGED="$(git diff --cached --name-only --diff-filter=ACMR 2>/dev/null || true)"
@@ -75,12 +85,15 @@ echo "── gitleaks ───────────────────�
 if command -v gitleaks >/dev/null 2>&1; then
   # See run-checks.sh: gitleaks joins allowlist patterns into one alternation
   # (8.28.0+), so an inline (?i) leaks across entries and a mismatched binary
-  # can report "clean" on content CI rejects. Every branch fails CLOSED — a
-  # guard that silently skips its own version check produces a green run that
-  # reads as evidence.
+  # can report "clean" on content CI rejects. Every branch fails CLOSED, except
+  # in a repo that never pinned a version, where the skip says so.
   want=""
   if [ ! -f .gitleaks-version ]; then
-    mark_fail "gitleaks version pin missing (.gitleaks-version) — cannot confirm this scanner matches CI"
+    if pin_expected; then
+      mark_fail "gitleaks version pin missing (.gitleaks-version) — cannot confirm this scanner matches CI"
+    else
+      mark_skip "gitleaks version not compared: no .gitleaks-version here, so CI may still reject what this scan passes"
+    fi
   else
     want="$(tr -d '[:space:]' < .gitleaks-version)"
     if ! printf '%s' "$want" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
