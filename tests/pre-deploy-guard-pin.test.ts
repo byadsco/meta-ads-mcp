@@ -90,16 +90,16 @@ afterEach(() => {
 });
 
 describe.each(["quick-checks.sh", "run-checks.sh"])("%s", (script) => {
-  function expectBlockedBy(reason: string, stub?: Parameters<typeof guard>[1]): void {
+  function expectBlockedBy(reason: string, stub?: Parameters<typeof guard>[1]) {
     const result = guard(script, stub);
 
     expect(result.failures).toEqual([expect.stringContaining(reason)]);
     expect(result.exit).toBe(1);
+    return result;
   }
 
   function expectPinRequired(): void {
-    expectBlockedBy("pin missing");
-    expect(guard(script).versionSkips).toEqual([]);
+    expect(expectBlockedBy("pin missing").versionSkips).toEqual([]);
   }
 
   describe("in a repo that never pinned gitleaks", () => {
@@ -187,17 +187,18 @@ describe.each(["quick-checks.sh", "run-checks.sh"])("%s", (script) => {
           git("commit", "-q", "-m", "drop the pin");
         },
       ],
-      [
-        "by a merge that kept an older side",
-        () => {
-          git("checkout", "-q", "-b", "older", "HEAD~1");
-          git("commit", "-q", "--allow-empty", "-m", "older work");
-          git("merge", "-q", "-s", "ours", "-m", "merge", "main");
-        },
-      ],
     ])("blocks when the pin was deleted %s", (_case, remove) => {
       commitPin();
       remove();
+
+      expectPinRequired();
+    });
+
+    it("blocks when a merge kept the side without the pin", () => {
+      git("checkout", "-q", "-b", "pinned");
+      commitPin();
+      git("checkout", "-q", "main");
+      git("merge", "-q", "--no-ff", "-s", "ours", "-m", "merge", "pinned");
 
       expectPinRequired();
     });
